@@ -20,6 +20,8 @@ ext {
 
 dependencies {
     implementation project(':repository-commons')
+    implementation project(':crypto-cipher')
+    implementation project(':crypto-provider')
 
     implementation("com.google.cloud:google-cloud-storage:$gcsVerison") {
         exclude group: "com.fasterxml.jackson.core", module: "jackson-core"
