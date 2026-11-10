@@ -19,9 +19,20 @@ package io.aiven.elasticsearch.repositories.gcs;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
+import org.opensearch.action.ActionRequest;
+import org.opensearch.cluster.metadata.IndexNameExpressionResolver;
+import org.opensearch.cluster.node.DiscoveryNodes;
+import org.opensearch.common.settings.ClusterSettings;
+import org.opensearch.common.settings.IndexScopedSettings;
 import org.opensearch.common.settings.Setting;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.common.settings.SettingsFilter;
+import org.opensearch.core.action.ActionResponse;
+import org.opensearch.plugins.ActionPlugin;
+import org.opensearch.rest.RestController;
+import org.opensearch.rest.RestHandler;
 
 import io.aiven.elasticsearch.repositories.AbstractRepositoryPlugin;
 import io.aiven.elasticsearch.repositories.RepositorySettingsService;
@@ -30,7 +41,7 @@ import com.google.cloud.storage.Storage;
 
 import static io.aiven.elasticsearch.repositories.gcs.GcsClientSettings.GCS_PREFIX;
 
-public class GcsRepositoryPlugin extends AbstractRepositoryPlugin<Storage, GcsClientSettings>  {
+public class GcsRepositoryPlugin extends AbstractRepositoryPlugin<Storage, GcsClientSettings> implements ActionPlugin {
 
     public static final String REPOSITORY_TYPE = "aiven-gcs";
 
@@ -55,8 +66,25 @@ public class GcsRepositoryPlugin extends AbstractRepositoryPlugin<Storage, GcsCl
                            GcsClientSettings.PROXY_HOST,
                            GcsClientSettings.PROXY_PORT,
                            GcsClientSettings.PROXY_USER_NAME,
-                           GcsClientSettings.PROXY_USER_PASSWORD);
+                           GcsClientSettings.PROXY_USER_PASSWORD,
+                           GcsClientSettings.WRITE_BUFFER_SIZE);
         return settings;
+    }
+
+    @Override
+    public List<ActionHandler<? extends ActionRequest, ? extends ActionResponse>> getActions() {
+        return List.of(new ActionHandler<>(RepositoryFormatAction.INSTANCE, TransportRepositoryFormatAction.class));
+    }
+
+    @Override
+    public List<RestHandler> getRestHandlers(final Settings settings,
+                                             final RestController restController,
+                                             final ClusterSettings clusterSettings,
+                                             final IndexScopedSettings indexScopedSettings,
+                                             final SettingsFilter settingsFilter,
+                                             final IndexNameExpressionResolver indexNameExpressionResolver,
+                                             final Supplier<DiscoveryNodes> nodesInCluster) {
+        return List.of(new RestRepositoryFormatAction());
     }
 
 }

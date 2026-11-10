@@ -18,9 +18,11 @@ package io.aiven.elasticsearch.repositories.metadata;
 
 import javax.crypto.SecretKey;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Base64;
 
 import io.aiven.elasticsearch.repositories.RsaKeyAwareTest;
@@ -76,6 +78,22 @@ class EncryptedRepositoryMetadataTest extends RsaKeyAwareTest {
         final var savedKey = deserializeMetadata(json);
 
         assertEquals(encKey, savedKey);
+    }
+
+    @Test
+    void readsAtMostOneByteBeyondTheMetadataLimit() throws IOException {
+        final var metadata = new EncryptedRepositoryMetadata(encryptionKeyProvider);
+        final var key = encryptionKeyProvider.createKey();
+        final var encoded = metadata.serialize(key);
+        final var limit = EncryptedRepositoryMetadata.MAX_METADATA_BYTES;
+        final var padded = Arrays.copyOf(encoded, limit + 2);
+        Arrays.fill(padded, encoded.length, padded.length, (byte) ' ');
+        assertEquals(key, metadata.read(new ByteArrayInputStream(padded, 0, limit)));
+
+        final var oversized = new ByteArrayInputStream(padded);
+        final var e = assertThrows(IOException.class, () -> metadata.read(oversized));
+        assertEquals("repository_metadata.json exceeds " + limit + " bytes", e.getMessage());
+        assertEquals(1, oversized.available());
     }
 
     @Test

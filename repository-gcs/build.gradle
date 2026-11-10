@@ -20,6 +20,8 @@ ext {
 
 dependencies {
     implementation project(':repository-commons')
+    implementation project(':crypto-cipher')
+    implementation project(':crypto-provider')
 
     implementation("com.google.cloud:google-cloud-storage:$gcsVerison") {
         exclude group: "com.fasterxml.jackson.core", module: "jackson-core"
@@ -27,7 +29,7 @@ dependencies {
         exclude group: "javax.annotation", module: "javax.annotation-api"
     }
 
-    testImplementation "org.bouncycastle:bc-fips:2.1.2"
+    testImplementation "org.bouncycastle:bc-fips:$bcFipsVersion"
     testImplementation project(':repository-commons').sourceSets.test.output
     testImplementation project(':repository-commons').sourceSets.integrationTest.java
 
