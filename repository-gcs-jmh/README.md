@@ -57,8 +57,10 @@ for r in 2m 4m 16m; do ./gradlew :repository-gcs-jmh:jmh -PjmhG1RegionSize=$r; d
 
 ## Real GCS bucket
 
+Credentials come from `gcloud auth application-default login` or `-PgcsCredentialsPath=/path/to/key.json`.
+
 ```bash
-gcloud auth application-default login            # or -PgcsCredentialsPath=/path/to/key.json
+gcloud auth application-default login
 
 ./gradlew :repository-gcs-jmh:jmh -PjmhBackend=gcs \
     -PgcsBucketName=<bucket> -PgcsBasePath=local-crypto-test/jmh
@@ -71,30 +73,121 @@ Each trial writes under `<gcsBasePath>/<yyyyMMdd-HHmmss>-<id>/` and deletes it a
 
 ## GCP runner
 
-The `jmhRunner*` tasks create and delete a GCE machine.
+`jmhRunnerCreate` creates a GCE machine that only this machine can reach over SSH. `jmhRemote` runs the benchmarks
+there as the systemd unit `aiven-jmh-<run id>`, which keeps going after SSH disconnects. It refuses to start while another run is active.
+
+### Environment
+
+The build needs Java 21. `KEY` must be a service account key that can write to the bucket.
 
 ```bash
+sdk use java 21.0.13.1+2-tem
 gcloud auth login
-
-./gradlew :repository-gcs-jmh:jmhRunnerCreate                      # prints the runner address
-./gradlew :repository-gcs-jmh:jmhRemote -PrunnerHost=<ip> -PjmhBackend=gcs -PjmhHeap=8g \
-    -PgcsBucketName=<bucket> -PgcsBasePath=jmh -PgcsCredentialsPath=<service account key.json>
-./gradlew :repository-gcs-jmh:jmhRemoteFetch -PrunnerHost=<ip>    # any time, copies what the run has so far
-./gradlew :repository-gcs-jmh:jmhRemoteStop -PrunnerHost=<ip>
-./gradlew :repository-gcs-jmh:jmhHeatmaps
-./gradlew :repository-gcs-jmh:jmhRunnerDelete
 ```
+
+`aiven_jmh_env` takes the key and the bucket from an Aiven test node. It reads the node's `opensearch.keystore` with
+`avn-test` on the `xdev43` dev VM, writes the GCS key to `~/.config/aiven-jmh/gcs-credentials.json`, lists the bucket
+with it and exports `BUCKET`, `GCS_BUCKET`, `KEY`, `GCP_PROJECT` (`ohmu-pgaas` unless set) and `ZONE`.
+
+```bash
+source repository-gcs-jmh/src/jmh/remote/aiven-jmh-env.zsh
+aiven_jmh_env <node id>
+```
+
+Without a test node, set the variables by hand:
+
+```bash
+export GCP_PROJECT=<project for the machine>
+export BUCKET=<bucket>
+export KEY=$HOME/.config/aiven-jmh/gcs-credentials.json
+```
+
+Check the key. The first command prints `service_account`, the last one prints the bucket location.
+
+```bash
+jq -r .type "$KEY"
+CLOUDSDK_CONFIG=$HOME/.config/aiven-jmh/gcloud gcloud auth activate-service-account --key-file="$KEY"
+CLOUDSDK_CONFIG=$HOME/.config/aiven-jmh/gcloud gcloud storage buckets describe "gs://$BUCKET" --format='value(location)'
+```
+
+Put the machine in a zone of that region, `aiven_jmh_env` takes the first one. Check that the zone has the machine type:
+
+```bash
+export ZONE=europe-west10-a
+gcloud compute machine-types list --project=$GCP_PROJECT --zones=$ZONE --filter="name=n2d-standard-4" --format="value(name)"
+```
+
+### Machine
+
+`jmhRunnerCreate` prints the machine address. Don't store it in `HOST`, zsh uses that variable for the local host name.
+
+```bash
+./gradlew :repository-gcs-jmh:jmhRunnerCreate -PgcpProject=$GCP_PROJECT -PrunnerZone=$ZONE
+export RUNNER_HOST=<address>
+
+RUNNER_SSH=(ssh -i ~/.config/aiven-jmh/runner-key -o IdentitiesOnly=yes \
+    -o UserKnownHostsFile=$HOME/.config/aiven-jmh/known_hosts jmh@$RUNNER_HOST)
+"${RUNNER_SSH[@]}" 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync'
+
+wait_idle() {
+    "${RUNNER_SSH[@]}" 'while [ -n "$(systemctl list-units --no-legend --plain --state=active,activating "aiven-jmh-*.service")" ]; do sleep 30; done'
+}
+```
+
+### Run
+
+A short run of every benchmark first, then the read benchmarks, then writes for each G1 region size.
+
+```bash
+./gradlew :repository-gcs-jmh:jmhRemote -PrunnerHost=$RUNNER_HOST -PjmhShort \
+    -PjmhBackend=gcs -PjmhBlobSize=64kb -PjmhRangeSize=64kb \
+    -PgcsBucketName=$BUCKET -PgcsBasePath=jmh -PgcsCredentialsPath=$KEY
+wait_idle
+
+./gradlew :repository-gcs-jmh:jmhRemote -PrunnerHost=$RUNNER_HOST -PjmhInclude='Read.*Benchmark' \
+    -PjmhBackend=memory,gcs -PgcsBucketName=$BUCKET -PgcsBasePath=jmh -PgcsCredentialsPath=$KEY
+wait_idle
+
+for r in 2m 4m 16m; do
+    ./gradlew :repository-gcs-jmh:jmhRemote -PrunnerHost=$RUNNER_HOST -PjmhInclude=WriteFormatV2Benchmark \
+        -PjmhG1RegionSize=$r -PjmhBackend=memory,gcs \
+        -PgcsBucketName=$BUCKET -PgcsBasePath=jmh -PgcsCredentialsPath=$KEY
+    wait_idle
+done
+```
+
+Follow the latest run:
+
+```bash
+"${RUNNER_SSH[@]}" 'tail -f aiven-jmh/runs/$(ls -1 aiven-jmh/runs | tail -n 1)/jmh.log'
+```
+
+### Fetch and clean up
+
+`jmhRemoteFetch` copies the latest run, or `-PrunnerRun`, and works while the run is still going.
+
+```bash
+for id in $("${RUNNER_SSH[@]}" 'ls -1 aiven-jmh/runs'); do
+    ./gradlew :repository-gcs-jmh:jmhRemoteFetch -PrunnerHost=$RUNNER_HOST -PrunnerRun=$id
+done
+./gradlew :repository-gcs-jmh:jmhHeatmaps
+
+./gradlew :repository-gcs-jmh:jmhRemoteStop -PrunnerHost=$RUNNER_HOST
+./gradlew :repository-gcs-jmh:jmhCleanGcs -PgcsBucketName=$BUCKET -PgcsBasePath=jmh -PgcsCredentialsPath=$KEY
+./gradlew :repository-gcs-jmh:jmhRunnerDelete -PgcpProject=$GCP_PROJECT -PrunnerZone=$ZONE
+```
+
+### Switches
 
 | Switch | Default |
 |---|---|
 | `-PgcpProject` | gcloud configuration |
 | `-PrunnerName`, `-PrunnerZone` | `aiven-jmh-<user name>`, `europe-west1-c` |
-| `-PrunnerMachineType` | `n2d-standard-4`; Arm `c4a-*` and `t2a-*` get the arm64 image |
+| `-PrunnerMachineType` | `n2d-standard-4`. Arm `c4a-*` and `t2a-*` get the arm64 image |
 | `-PrunnerSshSource` | this machine's public address, `/32` |
 
-The benchmarks run as a systemd unit `aiven-jmh-<run id>`, so they keep going after the SSH session ends and have their
-own cgroup. Java 21 is downloaded to `~/aiven-jmh/jdk` on the first run. `jmhRemote` refuses to start while another
-run is active. Any Linux machine with passwordless sudo works as a runner:
+The runner downloads Java 21 to `~/aiven-jmh/jdk` on the first run. Any Linux machine with passwordless sudo and
+`rsync` works as a runner:
 
 | Switch | Default |
 |---|---|
