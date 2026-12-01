@@ -1,0 +1,31 @@
+# Build and test pushes and pull requests to the maintained branches.
+name: Build
+on:
+  push:
+    branches: [ master, 'os-*', 'aiven/**' ]
+  pull_request:
+    branches: [ master, 'os-*', 'aiven/**' ]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version-file: .sdkmanrc
+          cache: gradle
+
+      - name: Build with Gradle
+        run: ./gradlew build
