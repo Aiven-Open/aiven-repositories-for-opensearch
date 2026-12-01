@@ -153,6 +153,8 @@ public class GcsRepositoryStorageIOProvider
                     final BlobId blobId = BlobId.of(bucketName, blobName);
                     final var channel = storage.reader(blobId);
                     channel.seek(position);
+                    // Without an end offset the client requests the rest of the blob.
+                    channel.limit(position + length);
                     final var reader = new GcsRetryableReadChannel(channel, blobId, maxAttempts);
                     return ByteStreams.limit(Channels.newInputStream(reader), length);
                 } catch (final StorageException e) {

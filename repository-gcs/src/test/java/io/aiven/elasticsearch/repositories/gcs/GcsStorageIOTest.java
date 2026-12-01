@@ -113,6 +113,7 @@ class GcsStorageIOTest {
             assertArrayEquals(Arrays.copyOfRange(BLOB, 1_000_000, 1_000_500), in.readAllBytes());
         }
         verify(channel).seek(1_000_000);
+        verify(channel).limit(1_000_500);
     }
 
     @Test
