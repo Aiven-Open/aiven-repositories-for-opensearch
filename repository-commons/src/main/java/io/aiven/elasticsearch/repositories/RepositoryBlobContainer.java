@@ -51,7 +51,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
     @Override
     public boolean blobExists(final String blobName) throws IOException {
         try {
-            logger.debug("Check existing blob: {}", blobPath(blobName));
+            if (logger.isDebugEnabled()) {
+                logger.debug("Check existing blob: {}", blobPath(blobName));
+            }
             return storageIO.exists(blobPath(blobName));
         } catch (final Exception e) {
             throw new BlobStoreException("Failed to check if blob [" + blobName + "] exists", e);
@@ -60,7 +62,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
 
     @Override
     public InputStream readBlob(final String blobName) throws IOException {
-        logger.debug("Read blob: {}", blobPath(blobName));
+        if (logger.isDebugEnabled()) {
+            logger.debug("Read blob: {}", blobPath(blobName));
+        }
         return storageIO.read(blobPath(blobName));
     }
 
@@ -92,7 +96,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
     public InputStream readBlob(final String blobName,
                                 final long position,
                                 final long length) throws IOException {
-        logger.debug("Read blob: {}, position: {}, length: {}", blobPath(blobName), position, length);
+        if (logger.isDebugEnabled()) {
+            logger.debug("Read blob: {}, position: {}, length: {}", blobPath(blobName), position, length);
+        }
         return storageIO.read(blobPath(blobName), position, length);
     }
 
@@ -109,7 +115,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
                           final InputStream inputStream,
                           final long blobSize,
                           final boolean failIfAlreadyExists) throws IOException {
-        logger.debug("Write blob: {}", blobPath(blobName));
+        if (logger.isDebugEnabled()) {
+            logger.debug("Write blob: {}", blobPath(blobName));
+        }
         storageIO.write(blobPath(blobName), inputStream, blobSize, failIfAlreadyExists);
     }
 

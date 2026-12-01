@@ -68,6 +68,8 @@ class AivenBlobContainerV2Test {
 
     private BlobContainer container;
 
+    private InMemoryStorageIO storedStorageIO;
+
     @BeforeAll
     static void addBouncyCastleFips() throws Exception {
         Security.addProvider(new BouncyCastleFipsProvider());
@@ -87,7 +89,8 @@ class AivenBlobContainerV2Test {
                 blob.getKey(), new ByteArrayInputStream(blob.getValue()), blob.getValue().length, true);
         }
 
-        final var storedContainer = new RepositoryBlobContainer(PATH, new InMemoryStorageIO(CryptoIOProvider.NO_OP_CRYPTO_PROVIDER));
+        storedStorageIO = new InMemoryStorageIO(CryptoIOProvider.NO_OP_CRYPTO_PROVIDER);
+        final var storedContainer = new RepositoryBlobContainer(PATH, storedStorageIO);
         final var cryptoHandler = newNodeCryptoHandler();
         final var encryptedContainer = new EncryptedBlobContainer<>(storedContainer, cryptoHandler);
         container = new AivenBlobContainerV2(
@@ -98,7 +101,8 @@ class AivenBlobContainerV2Test {
             cryptoHandler,
             path -> {
                 throw new UnsupportedOperationException();
-            });
+            },
+            AivenBlobContainerV2.newHeaderCache());
         for (final var blob : WRITTEN_IN_FORMAT_V2.entrySet()) {
             container.writeBlob(blob.getKey(), new ByteArrayInputStream(blob.getValue()), blob.getValue().length, true);
         }
@@ -129,6 +133,68 @@ class AivenBlobContainerV2Test {
                         name + " " + Arrays.toString(range));
                 }
             }
+        }
+    }
+
+    @Test
+    void readsFormatV2WithOneRequestForFullBlobAndTwoForFirstRange() throws IOException {
+        storedStorageIO.reads = 0;
+        try (final var in = container.readBlob("after-large")) {
+            in.readAllBytes();
+        }
+        assertEquals(1, storedStorageIO.reads);
+
+        storedStorageIO.reads = 0;
+        try (final var in = container.readBlob("after-large", FRAME_LENGTH + 17, FRAME_LENGTH)) {
+            in.readAllBytes();
+        }
+        assertEquals(2, storedStorageIO.reads);
+
+        storedStorageIO.reads = 0;
+        try (final var in = container.readBlob("after-large", 0, 1)) {
+            in.readAllBytes();
+        }
+        assertEquals(1, storedStorageIO.reads);
+    }
+
+    @Test
+    void listsLengthWithOneRequestPerBlobAndReusesItsHeader() throws IOException {
+        final var listed = container.listBlobs();
+
+        storedStorageIO.reads = 0;
+        for (final var blob : listed.values()) {
+            blob.length();
+        }
+        assertEquals(allBlobs().size(), storedStorageIO.reads);
+
+        storedStorageIO.reads = 0;
+        listed.get("after-large").length();
+        try (final var in = container.readBlob("after-large", 0, 1)) {
+            in.readAllBytes();
+        }
+        assertEquals(1, storedStorageIO.reads);
+    }
+
+    @Test
+    void readsRangeOfOverwrittenBlob() throws IOException {
+        try (final var in = container.readBlob("after-large", 0, 1)) {
+            in.readAllBytes();
+        }
+        final var blob = randomBytes(FRAME_LENGTH + 7);
+        container.writeBlob("after-large", new ByteArrayInputStream(blob), blob.length, false);
+
+        try (final var in = container.readBlob("after-large", FRAME_LENGTH, 7)) {
+            assertArrayEquals(Arrays.copyOfRange(blob, FRAME_LENGTH, FRAME_LENGTH + 7), in.readAllBytes());
+        }
+    }
+
+    @Test
+    void readsRangesOfShortFormatV2Blob() throws IOException {
+        final var blob = randomBytes(5);
+        container.writeBlob("after-short", new ByteArrayInputStream(blob), blob.length, true);
+
+        try (final var in = container.readBlob("after-short", 1, 3)) {
+            assertArrayEquals(Arrays.copyOfRange(blob, 1, 4), in.readAllBytes());
         }
     }
 
@@ -171,8 +237,14 @@ class AivenBlobContainerV2Test {
 
         private final CryptoIOProvider cryptoIOProvider;
 
+        private int reads;
+
         InMemoryStorageIO(final CryptoIOProvider cryptoIOProvider) {
             this.cryptoIOProvider = cryptoIOProvider;
+        }
+
+        private InputStream open(final String blobName) throws IOException {
+            return cryptoIOProvider.decryptAndDecompress(new ByteArrayInputStream(bucket.get(blobName)));
         }
 
         @Override
@@ -182,12 +254,14 @@ class AivenBlobContainerV2Test {
 
         @Override
         public InputStream read(final String blobName) throws IOException {
-            return cryptoIOProvider.decryptAndDecompress(new ByteArrayInputStream(bucket.get(blobName)));
+            reads++;
+            return open(blobName);
         }
 
         @Override
         public InputStream read(final String blobName, final long position, final long length) throws IOException {
-            try (final var in = read(blobName)) {
+            reads++;
+            try (final var in = open(blobName)) {
                 in.skipNBytes(position);
                 return new ByteArrayInputStream(in.readNBytes(Math.toIntExact(length)));
             }

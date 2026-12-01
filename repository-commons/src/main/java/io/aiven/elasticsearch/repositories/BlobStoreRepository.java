@@ -25,6 +25,7 @@ import org.opensearch.common.blobstore.BlobContainer;
 import org.opensearch.common.blobstore.BlobPath;
 import org.opensearch.common.blobstore.BlobStore;
 import org.opensearch.common.blobstore.EncryptedBlobContainer;
+import org.opensearch.common.cache.Cache;
 import org.opensearch.common.crypto.CryptoHandler;
 import org.opensearch.core.common.Strings;
 import org.opensearch.core.common.unit.ByteSizeValue;
@@ -93,7 +94,10 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
         return new AivenBlobStore();
     }
 
-    private record Storage(StorageIO stored, StorageIO repositoryKey, CryptoHandler<?, ?> cryptoHandler) {
+    private record Storage(StorageIO stored,
+                           StorageIO repositoryKey,
+                           CryptoHandler<?, ?> cryptoHandler,
+                           Cache<AivenBlobContainerV2.HeaderKey, Object> headers) {
     }
 
     private final class AivenBlobStore implements BlobStore {
@@ -118,7 +122,8 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
                 repositoryKey,
                 encryptionFormatV2 ? encrypted : repositoryKey,
                 current.cryptoHandler(),
-                this::blobContainer);
+                this::blobContainer,
+                current.headers());
         }
 
         @Override
@@ -148,7 +153,7 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
                 closeCryptoHandler();
                 storage = repositorySettingsProvider.supportsEncryptionFormatV2()
                     ? createStorageV2(clear)
-                    : new Storage(null, createStorageIO(clear), null);
+                    : new Storage(null, createStorageIO(clear), null, null);
             } catch (final IOException e) {
                 throw new UncheckedIOException("Failed to create storage IO for repository", e);
             }
@@ -163,7 +168,7 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
                     basePath().buildAsString(), repositoryName, metadata.settings())
                 : createStorageIO(false);
             final var cryptoHandler = repositorySettingsProvider.createCryptoHandler(repositoryName, metadata.settings());
-            return new Storage(stored, repositoryKey, cryptoHandler);
+            return new Storage(stored, repositoryKey, cryptoHandler, AivenBlobContainerV2.newHeaderCache());
         }
 
         private StorageIO createStorageIO(final boolean clear) throws IOException {
@@ -173,6 +178,7 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
 
         private void closeCryptoHandler() throws IOException {
             if (storage != null && storage.cryptoHandler() != null) {
+                storage.headers().invalidateAll();
                 storage.cryptoHandler().close();
             }
         }
