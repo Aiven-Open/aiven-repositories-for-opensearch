@@ -1,157 +1,122 @@
-name: Create release all plugins
-
+# For every aiven/* branch with commits since its last v* tag: build it, commit
+# the release version, tag it, commit the next snapshot version and push.
+name: Create release
 on:
   workflow_dispatch:
     inputs:
-      commit_hash:
-        description: "Hash of 'Release version x.y.z' commit"
-        required: true
+      branches:
+        description: "Space-separated branches to release (empty = every aiven/* branch with new changes)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Only show what would be released, push nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-aiven-branches
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    name: Create Release
+  discover:
+    name: Find branches with new changes
     runs-on: ubuntu-latest
+    outputs:
+      branches: ${{ steps.find.outputs.branches }}
     steps:
-      - name: Setup Java SDK
-        uses: actions/setup-java@v1.4.3
+      - uses: actions/checkout@v7
         with:
-          java-version: 11
+          fetch-depth: 0
 
-      - name: Checkout code
-        uses: actions/checkout@v2
-        with:
-          ref: ${{ github.event.inputs.commit_hash }}
-
-      - name: Check commit title and extract version
+      - id: find
+        env:
+          BRANCHES: ${{ inputs.branches }}
         run: |
-          export commit_title=$(git log --pretty=format:%s -1 ${{ github.event.inputs.commit_hash }})
-          echo "Commit title: $commit_title"
-          if [[ $commit_title =~ ^Release\ version\ [0-9]*\.[0-9]*\.[0-9]*$ ]]; then
-            echo "Valid commit title"
-          else
-            echo "Invalid commit title"
+          set -euo pipefail
+          if [ -z "$BRANCHES" ]; then
+            BRANCHES=$(git for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/aiven/*')
+          fi
+
+          selected=""
+          for branch in $BRANCHES; do
+            if ! git rev-parse -q --verify "refs/remotes/origin/$branch" > /dev/null; then
+              echo "::error::Branch $branch does not exist"
+              exit 1
+            fi
+            tag=$(git describe --tags --abbrev=0 --match 'v*' "origin/$branch" 2> /dev/null || true)
+            # Snapshot bumps alone are not new changes.
+            changes=$(git rev-list --count --invert-grep --grep='^Bump version to ' "${tag:+$tag..}origin/$branch")
+            echo "$branch: last tag '${tag:-none}', $changes new commit(s)"
+            if [ "$changes" -gt 0 ]; then
+              selected="$selected $branch"
+            fi
+          done
+
+          echo "branches=$(echo "$selected" | jq -cR 'split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release ${{ matrix.branch }}
+    needs: discover
+    if: needs.discover.outputs.branches != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.discover.outputs.branches) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version-file: .sdkmanrc
+          cache: gradle
+
+      - name: Build with Gradle
+        run: ./gradlew build
+
+      - name: Create release and snapshot commits
+        env:
+          BRANCH: ${{ matrix.branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          tag_exists() { git rev-parse -q --verify "refs/tags/v$1" > /dev/null; }
+          next() { echo "${1%.*}.$((10#${1##*.} + 1))"; }
+
+          current=$(sed -n 's/^version=//p' gradle.properties)
+          release=${current%-SNAPSHOT}
+          # Branch was left on an already released version: release the next one.
+          if [ "$release" = "$current" ] && tag_exists "$release"; then
+            release=$(next "$release")
+          fi
+          if ! [[ $release =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
+            echo "::error::Cannot derive a release version from '$current'"
             exit 1
           fi
-          export version=$(echo ${commit_title} | sed s/^Release\ version\ //g)
-          echo "Will use version ${version}"
-          echo "version=${version}" >> $GITHUB_ENV
+          if tag_exists "$release"; then
+            echo "::error::Tag v$release already exists, fix version in gradle.properties on $BRANCH"
+            exit 1
+          fi
+          snapshot="$(next "$release")-SNAPSHOT"
 
-      - name: Build GCS plugin
-        run: |
-          ./gradlew :repository-gcs:distTar :repository-gcs:distZip
+          git config user.name "GitHub Action"
+          git config user.email "action@github.com"
+          sed -i "s/^version=.*/version=$release/" gradle.properties
+          git commit -m "Release version $release" gradle.properties
+          git tag -a "v$release" -m "Release version $release"
+          sed -i "s/^version=.*/version=$snapshot/" gradle.properties
+          git commit -m "Bump version to $snapshot" gradle.properties
 
-          export gcs_tar_file=$(ls ./repository-gcs/build/distributions/ | grep tar)
-          export gcs_zip_file=$(ls ./repository-gcs/build/distributions/ | grep zip)
-
-          echo gcs_tar_file=${gcs_zip_file} >> $GITHUB_ENV
-          echo gcs_zip_file=${gcs_zip_file} >> $GITHUB_ENV
-
-          echo gcs_tar_path=`realpath ./repository-gcs/build/distributions/${gcs_tar_file}` >> $GITHUB_ENV
-          echo gcs_zip_path=`realpath ./repository-gcs/build/distributions/${gcs_zip_file}` >> $GITHUB_ENV
-
-      - name: Build S3 plugin
-        run: |
-          ./gradlew :repository-s3:distTar :repository-s3:distZip
-
-          export s3_tar_file=$(ls ./repository-s3/build/distributions/ | grep tar)
-          export s3_zip_file=$(ls ./repository-s3/build/distributions/ | grep zip)
-
-          echo s3_tar_file=${s3_tar_file} >> $GITHUB_ENV
-          echo s3_zip_file=${s3_zip_file} >> $GITHUB_ENV
-
-          echo s3_tar_path=`realpath ./repository-s3/build/distributions/${s3_tar_file}` >> $GITHUB_ENV
-          echo s3_zip_path=`realpath ./repository-s3/build/distributions/${s3_zip_file}` >> $GITHUB_ENV
-
-      - name: Build Azure plugin
-        run: |
-          ./gradlew :repository-azure:distTar :repository-azure:distZip
-
-          export azure_tar_file=$(ls ./repository-azure/build/distributions/ | grep tar)
-          export azure_zip_file=$(ls ./repository-azure/build/distributions/ | grep zip)
-
-          echo azure_tar_file=${azure_tar_file} >> $GITHUB_ENV
-          echo azure_zip_file=${azure_zip_file} >> $GITHUB_ENV
-
-          echo azure_tar_path=`realpath ./repository-azure/build/distributions/${azure_tar_file}` >> $GITHUB_ENV
-          echo azure_zip_path=`realpath ./repository-azure/build/distributions/${azure_zip_file}` >> $GITHUB_ENV
-
-      - name: Create tag
-        run: |
-          git config --local user.name "GitHub Action"
-          git config --local user.email "action@github.com"
-          git tag -a "v${{ env.version }}" -m "Release version ${{ env.version }}"
-          git push origin "v${{ env.version }}"
-
-      - name: Create release draft
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: "v${{ env.version }}"
-          release_name: "v${{ env.version }}"
-          commitish: ${{ github.event.inputs.commit_hash }}
-          body: |
-            *Fill in*
-          draft: true
-          prerelease: false
-
-      - name: Upload GCS tar
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.gcs_tar_path }}
-          asset_name: ${{ env.gcs_tar_file }}
-          asset_content_type: application/tar
-
-      - name: Upload GCS zip
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.gcs_zip_path }}
-          asset_name: ${{ env.gcs_zip_file }}
-          asset_content_type: application/zip
-
-      - name: Upload S3 tar
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.s3_tar_path }}
-          asset_name: ${{ env.s3_tar_file }}
-          asset_content_type: application/tar
-
-      - name: Upload S3 zip
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.s3_zip_path }}
-          asset_name: ${{ env.s3_zip_file }}
-          asset_content_type: application/zip
-
-      - name: Upload Azure tar
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.azure_tar_path }}
-          asset_name: ${{ env.azure_tar_file }}
-          asset_content_type: application/tar
-
-      - name: Upload Azure zip
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ env.azure_zip_path }}
-          asset_name: ${{ env.azure_zip_file }}
-          asset_content_type: application/zip
+          git log --oneline --decorate -3
+          echo "$BRANCH: $current -> v$release, next $snapshot" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run, nothing pushed"
+            exit 0
+          fi
+          git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/v$release"
