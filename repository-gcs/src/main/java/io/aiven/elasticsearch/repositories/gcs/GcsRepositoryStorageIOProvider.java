@@ -83,7 +83,7 @@ public class GcsRepositoryStorageIOProvider
         CommonSettings.RepositorySettings.checkSettings(
                 GcsRepositoryPlugin.REPOSITORY_TYPE, BUCKET_NAME, repositorySettings);
         final var bucketName = BUCKET_NAME.get(repositorySettings);
-        return new GcsStorageIO(storage, bucketName, cryptoIOProvider, gcsClientProvider.uploadChunkSize());
+        return new GcsStorageIO(storage, bucketName, cryptoIOProvider, gcsClientProvider.bufferSize());
     }
 
     public static class GcsStorageIO implements StorageIO {
@@ -94,20 +94,20 @@ public class GcsRepositoryStorageIOProvider
 
         private final CryptoIOProvider cryptoIOProvider;
 
-        private final int uploadChunkSize;
+        private final int bufferSize;
 
         public GcsStorageIO(final Storage storage, final String bucketName, final CryptoIOProvider cryptoIOProvider) {
-            this(storage, bucketName, cryptoIOProvider, GcsClientSettings.MAX_UPLOAD_CHUNK_SIZE);
+            this(storage, bucketName, cryptoIOProvider, GcsClientSettings.MAX_BUFFER_SIZE);
         }
 
         public GcsStorageIO(final Storage storage,
                             final String bucketName,
                             final CryptoIOProvider cryptoIOProvider,
-                            final int uploadChunkSize) {
+                            final int bufferSize) {
             this.storage = storage;
             this.bucketName = bucketName;
             this.cryptoIOProvider = cryptoIOProvider;
-            this.uploadChunkSize = uploadChunkSize;
+            this.bufferSize = bufferSize;
         }
 
         @Override
@@ -155,6 +155,9 @@ public class GcsRepositoryStorageIOProvider
                     channel.seek(position);
                     // Without an end offset the client requests the rest of the blob.
                     channel.limit(position + length);
+                    if (length > 0) {
+                        channel.setChunkSize((int) Math.min(length, bufferSize));
+                    }
                     final var reader = new GcsRetryableReadChannel(channel, blobId, maxAttempts);
                     return ByteStreams.limit(Channels.newInputStream(reader), length);
                 } catch (final StorageException e) {
@@ -192,7 +195,7 @@ public class GcsRepositoryStorageIOProvider
                     Permissions.doPrivileged(() -> {
                         final var writeChannel = storage.writer(blobInfo, writeOptions);
                         if (blobSize > 0) {
-                            writeChannel.setChunkSize((int) Math.min(blobSize, uploadChunkSize));
+                            writeChannel.setChunkSize((int) Math.min(blobSize, bufferSize));
                         }
                         cryptoIOProvider.compressAndEncrypt(
                                 inputStream,

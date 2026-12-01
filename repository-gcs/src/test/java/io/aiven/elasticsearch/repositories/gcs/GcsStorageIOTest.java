@@ -94,13 +94,13 @@ class GcsStorageIOTest {
     @Test
     void writeCapsUploadChunkAtConfiguredSize() throws IOException {
         captureWrites();
-        final var uploadChunkSize = 3 * 1024 * 1024 + 768 * 1024;
+        final var bufferSize = 3 * 1024 * 1024 + 768 * 1024;
         final var storageIO = new GcsRepositoryStorageIOProvider.GcsStorageIO(
-            storage, BLOB_ID.getBucket(), CryptoIOProvider.NO_OP_CRYPTO_PROVIDER, uploadChunkSize);
+            storage, BLOB_ID.getBucket(), CryptoIOProvider.NO_OP_CRYPTO_PROVIDER, bufferSize);
 
         storageIO.write(BLOB_ID.getName(), new ByteArrayInputStream(BLOB), 64L * 1024 * 1024, false);
 
-        verify(writeChannel).setChunkSize(uploadChunkSize);
+        verify(writeChannel).setChunkSize(bufferSize);
     }
 
     @Test
@@ -114,6 +114,20 @@ class GcsStorageIOTest {
         }
         verify(channel).seek(1_000_000);
         verify(channel).limit(1_000_500);
+        verify(channel).setChunkSize(500);
+    }
+
+    @Test
+    void readWithPositionCapsChunkAtConfiguredSize() throws IOException {
+        storeObject(BLOB);
+        final var bufferSize = 256 * 1024;
+        final var storageIO = new GcsRepositoryStorageIOProvider.GcsStorageIO(
+            storage, BLOB_ID.getBucket(), CryptoIOProvider.NO_OP_CRYPTO_PROVIDER, bufferSize);
+
+        try (final var in = storageIO.read(BLOB_ID.getName(), 1_000_000, 1_000_000)) {
+            assertArrayEquals(Arrays.copyOfRange(BLOB, 1_000_000, 2_000_000), in.readAllBytes());
+        }
+        verify(channel).setChunkSize(bufferSize);
     }
 
     @Test

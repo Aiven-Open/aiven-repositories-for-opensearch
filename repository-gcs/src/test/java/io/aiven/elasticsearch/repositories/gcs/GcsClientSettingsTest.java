@@ -76,27 +76,27 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
     }
 
     @Test
-    void uploadChunkSizeStaysUnderHalfOfLargeRegions() {
-        assertEquals(mib(3.75), GcsClientSettings.uploadChunkSizeFor(mib(8)));
-        assertEquals(mib(7.75), GcsClientSettings.uploadChunkSizeFor(mib(16)));
-        assertEquals(mib(15.75), GcsClientSettings.uploadChunkSizeFor(mib(32)));
-        assertEquals(mib(16), GcsClientSettings.uploadChunkSizeFor(mib(64)));
+    void bufferSizeStaysUnderHalfOfLargeRegions() {
+        assertEquals(mib(3.75), GcsClientSettings.bufferSizeFor(mib(8)));
+        assertEquals(mib(7.75), GcsClientSettings.bufferSizeFor(mib(16)));
+        assertEquals(mib(15.75), GcsClientSettings.bufferSizeFor(mib(32)));
+        assertEquals(mib(16), GcsClientSettings.bufferSizeFor(mib(64)));
     }
 
     @Test
-    void uploadChunkSizeUsesFloorForSmallRegions() {
-        assertEquals(mib(3.75), GcsClientSettings.uploadChunkSizeFor(mib(1)));
-        assertEquals(mib(3.75), GcsClientSettings.uploadChunkSizeFor(mib(2)));
-        assertEquals(mib(3.75), GcsClientSettings.uploadChunkSizeFor(mib(4)));
+    void bufferSizeUsesFloorForSmallRegions() {
+        assertEquals(mib(3.75), GcsClientSettings.bufferSizeFor(mib(1)));
+        assertEquals(mib(3.75), GcsClientSettings.bufferSizeFor(mib(2)));
+        assertEquals(mib(3.75), GcsClientSettings.bufferSizeFor(mib(4)));
     }
 
     @Test
-    void uploadChunkSizeDefaultsToSdkDefaultWithoutG1() {
-        assertEquals(mib(16), GcsClientSettings.uploadChunkSizeFor(0));
+    void bufferSizeDefaultsToSdkDefaultWithoutG1() {
+        assertEquals(mib(16), GcsClientSettings.bufferSizeFor(0));
     }
 
     @Test
-    void uploadChunkSizeDefaultsToRuntimeValue() throws IOException {
+    void bufferSizeDefaultsToRuntimeValue() throws IOException {
         final var settings = createSettings("default")
                 .setSecureSettings(
                         createSecureSettings(
@@ -107,18 +107,18 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
                         )
                 ).build();
 
-        final var uploadChunkSize = GcsClientSettings.create(settings).get("default").uploadChunkSize();
+        final var bufferSize = GcsClientSettings.create(settings).get("default").bufferSize();
 
-        assertEquals(GcsClientSettings.UPLOAD_CHUNK_SIZE.getConcreteSettingForNamespace("default").get(Settings.EMPTY)
-                .getBytes(), uploadChunkSize);
-        assertTrue(uploadChunkSize >= GcsClientSettings.MIN_UPLOAD_CHUNK_SIZE);
-        assertTrue(uploadChunkSize <= GcsClientSettings.MAX_UPLOAD_CHUNK_SIZE);
+        assertEquals(GcsClientSettings.BUFFER_SIZE.getConcreteSettingForNamespace("default").get(Settings.EMPTY)
+                .getBytes(), bufferSize);
+        assertTrue(bufferSize >= GcsClientSettings.MIN_BUFFER_SIZE);
+        assertTrue(bufferSize <= GcsClientSettings.MAX_BUFFER_SIZE);
     }
 
     @Test
-    void uploadChunkSizeCanBeSet() throws IOException {
+    void bufferSizeCanBeSet() throws IOException {
         final var settings = createSettings("default")
-                .put(GcsClientSettings.UPLOAD_CHUNK_SIZE.getConcreteSettingForNamespace("default").getKey(), "8mb")
+                .put(GcsClientSettings.BUFFER_SIZE.getConcreteSettingForNamespace("default").getKey(), "8mb")
                 .setSecureSettings(
                         createSecureSettings(
                                 "default",
@@ -128,7 +128,7 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
                         )
                 ).build();
 
-        assertEquals(mib(8), GcsClientSettings.create(settings).get("default").uploadChunkSize());
+        assertEquals(mib(8), GcsClientSettings.create(settings).get("default").bufferSize());
     }
 
     private static int mib(final double mib) {

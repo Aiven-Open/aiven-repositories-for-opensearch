@@ -136,24 +136,24 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                     key -> Setting.intSetting(key, 0, Setting.Property.NodeScope)
             );
 
-    static final int MIN_UPLOAD_CHUNK_SIZE = 256 * 1024;
+    static final int MIN_BUFFER_SIZE = 256 * 1024;
 
-    static final int MAX_UPLOAD_CHUNK_SIZE = 16 * 1024 * 1024;
+    static final int MAX_BUFFER_SIZE = 16 * 1024 * 1024;
 
-    static final int UPLOAD_CHUNK_SIZE_FLOOR = 4 * 1024 * 1024;
+    static final int BUFFER_SIZE_FLOOR = 2 * 1024 * 1024;
 
     /**
-     * Upper bound of the heap buffer the GCS SDK allocates for every resumable upload. A blob smaller than this gets a
-     * buffer of its own size. The default depends on the G1 region size of this JVM.
+     * Upper bound of the heap buffer the GCS SDK allocates for every resumable upload and ranged read. A blob or range
+     * smaller than this gets a buffer of its own size. The default depends on the G1 region size of this JVM.
      */
-    public static final Setting.AffixSetting<ByteSizeValue> UPLOAD_CHUNK_SIZE =
+    public static final Setting.AffixSetting<ByteSizeValue> BUFFER_SIZE =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "upload_chunk_size",
+                    "buffer_size",
                     key -> Setting.byteSizeSetting(key,
-                            s -> uploadChunkSizeFor(g1RegionSize()) + "b",
-                            new ByteSizeValue(MIN_UPLOAD_CHUNK_SIZE),
-                            new ByteSizeValue(MAX_UPLOAD_CHUNK_SIZE),
+                            s -> bufferSizeFor(g1RegionSize()) + "b",
+                            new ByteSizeValue(MIN_BUFFER_SIZE),
+                            new ByteSizeValue(MAX_BUFFER_SIZE),
                             Setting.Property.NodeScope)
             );
 
@@ -184,7 +184,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
 
     private final int proxyPort;
 
-    private final int uploadChunkSize;
+    private final int bufferSize;
 
     private GcsClientSettings(final byte[] publicKey,
                               final byte[] privateKey,
@@ -197,7 +197,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                               final int proxyPort,
                               final String proxyUsername,
                               final char[] proxyUserPassword,
-                              final int uploadChunkSize) {
+                              final int bufferSize) {
         this.publicKey = publicKey;
         this.privateKey = privateKey;
         this.projectId = projectId;
@@ -209,7 +209,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
         this.proxyPort = proxyPort;
         this.proxyUsername = proxyUsername;
         this.proxyUserPassword = proxyUserPassword;
-        this.uploadChunkSize = uploadChunkSize;
+        this.bufferSize = bufferSize;
     }
 
     public static Map<String, GcsClientSettings> create(final Settings settings) throws IOException {
@@ -248,7 +248,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                 getConfigValue(settings, clientName, PROXY_PORT),
                 getConfigValue(settings, clientName, PROXY_USER_NAME).toString(),
                 getConfigValue(settings, clientName, PROXY_USER_PASSWORD).getChars(),
-                Math.toIntExact(getConfigValue(settings, clientName, UPLOAD_CHUNK_SIZE).getBytes())
+                Math.toIntExact(getConfigValue(settings, clientName, BUFFER_SIZE).getBytes())
         );
     }
 
@@ -257,12 +257,12 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
      * region minus 256 KiB is the largest buffer that is not humongous. Each full buffer is one upload request, so small
      * regions use the floor instead: 256 KiB under a multiple of the region size, which leaves room for the array header.
      */
-    static int uploadChunkSizeFor(final long g1RegionSize) {
+    static int bufferSizeFor(final long g1RegionSize) {
         if (g1RegionSize <= 0) {
-            return MAX_UPLOAD_CHUNK_SIZE;
+            return MAX_BUFFER_SIZE;
         }
-        final long size = Math.max(g1RegionSize / 2, UPLOAD_CHUNK_SIZE_FLOOR) - MIN_UPLOAD_CHUNK_SIZE;
-        return (int) Math.min(size, MAX_UPLOAD_CHUNK_SIZE);
+        final long size = Math.max(g1RegionSize / 2, BUFFER_SIZE_FLOOR) - MIN_BUFFER_SIZE;
+        return (int) Math.min(size, MAX_BUFFER_SIZE);
     }
 
     /** Returns 0 when the JVM does not run G1 or does not expose the region size. */
@@ -274,8 +274,8 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
             }
             return Long.parseLong(diagnostics.getVMOption("G1HeapRegionSize").getValue());
         } catch (final RuntimeException e) {
-            LOGGER.warn("Couldn't read the G1 region size, the GCS upload chunk size defaults to {} bytes",
-                    MAX_UPLOAD_CHUNK_SIZE, e);
+            LOGGER.warn("Couldn't read the G1 region size, the GCS buffer size defaults to {} bytes",
+                    MAX_BUFFER_SIZE, e);
             return 0;
         }
     }
@@ -338,8 +338,8 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
         return maxRetries;
     }
 
-    public int uploadChunkSize() {
-        return uploadChunkSize;
+    public int bufferSize() {
+        return bufferSize;
     }
 
 }

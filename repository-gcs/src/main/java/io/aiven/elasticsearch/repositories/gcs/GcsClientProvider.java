@@ -47,17 +47,17 @@ final class GcsClientProvider extends ClientProvider<Storage, GcsClientSettings>
 
     static final String HTTP_USER_AGENT = "Aiven GCS Repository";
 
-    private int uploadChunkSize = GcsClientSettings.MAX_UPLOAD_CHUNK_SIZE;
+    private int bufferSize = GcsClientSettings.MAX_BUFFER_SIZE;
 
-    /** Upload chunk size of the client settings the current client was built with. */
-    int uploadChunkSize() {
-        return uploadChunkSize;
+    /** Buffer size of the client settings the current client was built with. */
+    int bufferSize() {
+        return bufferSize;
     }
 
     @Override
     protected Storage buildClient(final GcsClientSettings clientSettings,
                                   final Settings repositorySettings) {
-        uploadChunkSize = clientSettings.uploadChunkSize();
+        bufferSize = clientSettings.bufferSize();
         final StorageOptions.Builder storageOptionsBuilder = StorageOptions.newBuilder();
         if (!Strings.isNullOrEmpty(clientSettings.projectId())) {
             storageOptionsBuilder.setProjectId(clientSettings.projectId());
