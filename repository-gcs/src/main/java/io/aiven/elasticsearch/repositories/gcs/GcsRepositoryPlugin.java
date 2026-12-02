@@ -55,7 +55,8 @@ public class GcsRepositoryPlugin extends AbstractRepositoryPlugin<Storage, GcsCl
                            GcsClientSettings.PROXY_HOST,
                            GcsClientSettings.PROXY_PORT,
                            GcsClientSettings.PROXY_USER_NAME,
-                           GcsClientSettings.PROXY_USER_PASSWORD);
+                           GcsClientSettings.PROXY_USER_PASSWORD,
+                           GcsClientSettings.WRITE_BUFFER_SIZE);
         return settings;
     }
 
