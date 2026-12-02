@@ -30,7 +30,7 @@ import java.security.spec.EncodedKeySpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemWriter;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,13 +45,13 @@ public abstract class RsaKeyAwareTest {
     public static Path privateKeyPem;
 
     static {
-        Security.addProvider(new BouncyCastleProvider());
+        Security.addProvider(new BouncyCastleFipsProvider());
     }
 
     @BeforeAll
     static void generateRsaKeyPair(@TempDir final Path tmpFolder)
             throws NoSuchAlgorithmException, IOException, NoSuchProviderException {
-        final var keyPair = KeyPairGenerator.getInstance("RSA", "BC");
+        final var keyPair = KeyPairGenerator.getInstance("RSA", BouncyCastleFipsProvider.PROVIDER_NAME);
         keyPair.initialize(2048, SecureRandom.getInstanceStrong());
         rsaKeyPair = keyPair.generateKeyPair();
 

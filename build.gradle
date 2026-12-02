@@ -45,17 +45,17 @@ allprojects {
     apply plugin: "idea"
 
     ext {
-        slf4jVersion = "1.7.35"
-        opensearchVersion = "1.3.1"
-        // since jackson-core is in the main classpath
-        // plz keep the same version as for OpenSearch
-        jacksonDatabind = "2.12.6"
+        slf4jVersion = "2.0.17"
+        opensearchVersion = "3.10.0"
+        supportedFromOpenSearchVersion = "3.10.0"
+        // OpenSearch 3.10+ ships only Jackson 3 (tools.jackson), so plugins bundle their own Jackson 2
+        jacksonDatabind = "2.22.4"
     }
 
 
     java {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     repositories {
@@ -85,7 +85,7 @@ allprojects {
         filesMatching('plugin-descriptor.properties') {
             expand(version: project.version,
                     javaVersion: java.sourceCompatibility,
-                    opensearchVersion: opensearchVersion
+                    supportedFromOpenSearchVersion: supportedFromOpenSearchVersion
             )
         }
     }
@@ -124,19 +124,7 @@ allprojects {
     }
 
     dependencies {
-        implementation("com.fasterxml.jackson.core:jackson-databind:$jacksonDatabind") {
-            exclude group: "com.fasterxml.jackson.core", module: "jackson-core"
-        }
-
         compileOnly "org.opensearch:opensearch:$opensearchVersion"
-
-        implementation("org.apache.logging.log4j:log4j-slf4j-impl:2.17.1") {
-            exclude group: "org.slf4j", module: "slf4j-api"
-            exclude group: "org.apache.logging.log4j", module: "log4j-api"
-            exclude group: "org.apache.logging.log4j", module: "log4j-core"
-        }
-
-        implementation "org.slf4j:slf4j-api:$slf4jVersion"
 
         testImplementation "org.mockito:mockito-core:4.3.0"
         testImplementation "org.mockito:mockito-junit-jupiter:4.3.0"
@@ -148,4 +136,18 @@ allprojects {
         integrationTestImplementation sourceSets.test.output
     }
 
+}
+
+configure(subprojects.findAll { it.name.startsWith("repository-") }) {
+    dependencies {
+        implementation "com.fasterxml.jackson.core:jackson-databind:$jacksonDatabind"
+
+        implementation("org.apache.logging.log4j:log4j-slf4j-impl:2.17.1") {
+            exclude group: "org.slf4j", module: "slf4j-api"
+            exclude group: "org.apache.logging.log4j", module: "log4j-api"
+            exclude group: "org.apache.logging.log4j", module: "log4j-core"
+        }
+
+        implementation "org.slf4j:slf4j-api:$slf4jVersion"
+    }
 }

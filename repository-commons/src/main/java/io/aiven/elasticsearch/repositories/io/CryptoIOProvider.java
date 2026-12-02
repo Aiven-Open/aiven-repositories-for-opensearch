@@ -27,7 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-import org.opensearch.core.internal.io.Streams;
+import org.opensearch.common.util.io.Streams;
 
 import io.aiven.elasticsearch.repositories.security.Decryption;
 import io.aiven.elasticsearch.repositories.security.Encryption;
@@ -45,6 +45,28 @@ public class CryptoIOProvider implements Encryption, Decryption {
     static final int COMPRESSION_LEVEL = 3;
 
     static final int BUFFER_SIZE = 16 * 1024;
+
+    /**
+     * We use NO_OP_CRYPTO_PROVIDER, because the encryption is done by the cipher stream.
+     * So for a V2 write, the data passes through these layers in order:
+     * - AivenBlobContainerV2
+     * - EncryptedBlobContainer, which encrypts with AwsMessageFormatCryptoHandler and RsaMasterKeyProvider (the V2 format)
+     * - RepositoryBlobContainer
+     * - The GCS storage IO with NO_OP_CRYPTO_PROVIDER, which copies the already-encrypted bytes to GCS
+     */
+    public static final CryptoIOProvider NO_OP_CRYPTO_PROVIDER = new CryptoIOProvider(null, 0) {
+
+        @Override
+        public InputStream decryptAndDecompress(final InputStream in) {
+            return in;
+        }
+
+        @Override
+        public long compressAndEncrypt(final InputStream in, final OutputStream out) throws IOException {
+            return Streams.copy(in, out);
+        }
+
+    };
 
     private final SecretKey encryptionKey;
 

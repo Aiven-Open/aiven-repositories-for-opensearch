@@ -25,6 +25,13 @@ import io.aiven.elasticsearch.repositories.security.EncryptionKeyProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+/**
+ * Repository metadata for encrypted repositories.
+ *
+ * <p>A V1 blob is just AES-CTR ciphertext plus zstd, with nothing in the blob
+ * saying which key encrypted it. Without the shared repository key from this
+ * file, V1 blobs can't be decrypted.
+ */
 public class EncryptedRepositoryMetadata {
 
     private final EncryptionKeyProvider encryptionKeyProvider;

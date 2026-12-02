@@ -75,6 +75,41 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
     }
 
     @Test
+    void writeBufferSizeDefaultsToSdkChunkSize() throws IOException {
+        final var settings = createSettings("default")
+                .setSecureSettings(
+                        createSecureSettings(
+                                "default",
+                                getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json"),
+                                Files.newInputStream(publicKeyPem),
+                                Files.newInputStream(privateKeyPem)
+                        )
+                ).build();
+
+        assertEquals(mib(16), GcsClientSettings.create(settings).get("default").writeBufferSize());
+    }
+
+    @Test
+    void writeBufferSizeCanBeSet() throws IOException {
+        final var settings = createSettings("default")
+                .put(GcsClientSettings.WRITE_BUFFER_SIZE.getConcreteSettingForNamespace("default").getKey(), "8mb")
+                .setSecureSettings(
+                        createSecureSettings(
+                                "default",
+                                getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json"),
+                                Files.newInputStream(publicKeyPem),
+                                Files.newInputStream(privateKeyPem)
+                        )
+                ).build();
+
+        assertEquals(mib(8), GcsClientSettings.create(settings).get("default").writeBufferSize());
+    }
+
+    private static int mib(final double mib) {
+        return (int) (mib * 1024 * 1024);
+    }
+
+    @Test
     void throwsIllegalArgumentExceptionForEmptyCredentials() {
         final var e =
                 assertThrows(
@@ -86,29 +121,35 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
         );
     }
 
-    Settings.Builder createSettings(final String clientName) {
-        return Settings.builder()
-                .put(GcsClientSettings.CONNECTION_TIMEOUT.getConcreteSettingForNamespace(clientName).getKey(), 1)
-                .put(GcsClientSettings.READ_TIMEOUT.getConcreteSettingForNamespace(clientName).getKey(), 2)
-                .put(GcsClientSettings.PROJECT_ID.getConcreteSettingForNamespace(clientName).getKey(), "some_project");
+    public static Settings.Builder createSettings(final String clientName) {
+        return createSettings(Settings.builder(), clientName, "some_project");
     }
 
-    SecureSettings createSecureSettings(final String clientName,
+    public static Settings.Builder createSettings(final Settings.Builder builder, final String clientName, final String projectId) {
+        return builder
+                .put(GcsClientSettings.CONNECTION_TIMEOUT.getConcreteSettingForNamespace(clientName).getKey(), 1)
+                .put(GcsClientSettings.READ_TIMEOUT.getConcreteSettingForNamespace(clientName).getKey(), 2)
+                .put(GcsClientSettings.PROJECT_ID.getConcreteSettingForNamespace(clientName).getKey(), projectId);
+    }
+
+    public static SecureSettings createSecureSettings(final String clientName,
                                         final InputStream googleCredential,
                                         final InputStream publicKey,
                                         final InputStream privateKey) throws IOException {
-        return new DummySecureSettings()
-                .setFile(
-                        GcsClientSettings.CREDENTIALS_FILE_SETTING.getConcreteSettingForNamespace(clientName).getKey(),
-                        googleCredential
-                ).setFile(
-                        GcsClientSettings.PUBLIC_KEY_FILE.getConcreteSettingForNamespace(clientName).getKey(),
-                        publicKey
-                ).setFile(
-                        GcsClientSettings.PRIVATE_KEY_FILE.getConcreteSettingForNamespace(clientName).getKey(),
-                        privateKey
-                );
+        return createSecureSettings(new DummySecureSettings(), clientName, googleCredential, publicKey, privateKey);
+    }
 
+    public static SecureSettings createSecureSettings(final DummySecureSettings settings,
+                                                      final String clientName,
+                                                      final InputStream googleCredential,
+                                                      final InputStream publicKey,
+                                                      final InputStream privateKey) throws IOException {
+        return settings.setFile(GcsClientSettings.CREDENTIALS_FILE_SETTING.getConcreteSettingForNamespace(clientName).getKey(),
+                                googleCredential)
+                       .setFile(GcsClientSettings.PUBLIC_KEY_FILE.getConcreteSettingForNamespace(clientName).getKey(),
+                                publicKey)
+                       .setFile(GcsClientSettings.PRIVATE_KEY_FILE.getConcreteSettingForNamespace(clientName).getKey(),
+                                privateKey);
     }
 
 }

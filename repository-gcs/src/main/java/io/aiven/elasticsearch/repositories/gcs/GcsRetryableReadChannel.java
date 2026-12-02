@@ -23,7 +23,9 @@ import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.opensearch.core.internal.io.IOUtils;
+import org.opensearch.common.util.io.IOUtils;
+
+import io.aiven.elasticsearch.repositories.Permissions;
 
 import com.google.cloud.ReadChannel;
 import com.google.cloud.RestorableState;
@@ -69,7 +71,7 @@ public class GcsRetryableReadChannel implements ReadableByteChannel {
         // The loop will stop on success or max attempts exhaustion
         while (true) {
             try {
-                return delegate.read(dst);
+                return Permissions.doPrivileged(() -> delegate.read(dst));
             } catch (final IOException ex) {
                 // The read() operation failed because all retry attempts have been exhausted
                 if (ex.getCause() instanceof RetryHelper.RetryHelperException) {
@@ -82,6 +84,8 @@ public class GcsRetryableReadChannel implements ReadableByteChannel {
                     } else { /* we don't know the cause */
                         throw ex;
                     }
+                } else if (ex.getCause() instanceof StorageException) {
+                    restoreReaderOrFail((StorageException) ex.getCause());
                 } else {
                     restoreReaderOrFail(StorageException.translate(ex));
                 }
@@ -108,7 +112,7 @@ public class GcsRetryableReadChannel implements ReadableByteChannel {
         }
         
         IOUtils.closeWhileHandlingException(delegate);
-        delegate = state.restore();
+        delegate = Permissions.doPrivileged(state::restore);
     }
 
     private <T extends Throwable> T withSuppressed(final T ex) {

@@ -23,114 +23,152 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-import org.opensearch.common.settings.SecureSetting;
-import org.opensearch.common.settings.SecureString;
 import org.opensearch.common.settings.Setting;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.core.common.settings.SecureString;
+import org.opensearch.core.common.unit.ByteSizeValue;
 
 import io.aiven.elasticsearch.repositories.CommonSettings;
 
 import com.google.auth.oauth2.GoogleCredentials;
 
-import static io.aiven.elasticsearch.repositories.CommonSettings.ClientSettings.checkSettings;
 import static io.aiven.elasticsearch.repositories.CommonSettings.ClientSettings.getConfigValue;
 import static io.aiven.elasticsearch.repositories.CommonSettings.ClientSettings.readInputStream;
+import static org.opensearch.common.settings.SecureSetting.secureFile;
+import static org.opensearch.common.settings.SecureSetting.secureString;
+import static org.opensearch.common.settings.Setting.intSetting;
+import static org.opensearch.common.settings.Setting.simpleString;
 
+/**
+ * Settings for Google Cloud Storage client.
+ * Some of the settings are using fallback to the old settings when the default client is used, or some of
+ * the settings are not present for the named client. This is to keep backward compatibility with the old settings.
+ */
 public class GcsClientSettings implements CommonSettings.ClientSettings {
 
-    static final String GCS_PREFIX = AIVEN_PREFIX + "gcs.";
+    static final String GCS_PREFIX = AIVEN_PREFIX + "gcs.client.";
 
     public static final Setting.AffixSetting<InputStream> PUBLIC_KEY_FILE =
             Setting.affixKeySetting(
                     GCS_PREFIX,
                     "public_key_file",
-                    key -> SecureSetting.secureFile(key, null)
+                    key -> secureFile(key, null)
             );
 
     public static final Setting.AffixSetting<InputStream> PRIVATE_KEY_FILE =
             Setting.affixKeySetting(
                     GCS_PREFIX,
                     "private_key_file",
-                    key -> SecureSetting.secureFile(key, null)
+                    // Fallback to old setting name for private key, when the default client is used.
+                    key -> secureFile(key, null)
             );
 
     public static final Setting.AffixSetting<InputStream> CREDENTIALS_FILE_SETTING =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.credentials_file",
-                    key -> SecureSetting.secureFile(key, null)
+                    "credentials_file",
+                    // Fallback to old setting name for credentials file, when the default client is used.
+                    key -> secureFile(key, null)
             );
 
     public static final Setting.AffixSetting<String> PROXY_HOST =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.proxy.host",
-                    key -> Setting.simpleString(key, Setting.Property.NodeScope)
+                    "proxy.host",
+                    key -> simpleString(key, Setting.Property.NodeScope)
             );
 
     public static final Setting.AffixSetting<Integer> PROXY_PORT =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.proxy.port",
-                    key -> SecureSetting.intSetting(key, 0, 0, Setting.Property.NodeScope)
+                    "proxy.port",
+                    key -> intSetting(key,
+                            0,
+                            Setting.Property.NodeScope)
             );
 
     public static final Setting.AffixSetting<SecureString> PROXY_USER_NAME =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.proxy.user_name",
-                    key -> SecureSetting.secureString(key, null)
+                    "proxy.user_name",
+                    key -> secureString(key, null)
             );
 
     public static final Setting.AffixSetting<SecureString> PROXY_USER_PASSWORD =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.proxy.user_password",
-                    key -> SecureSetting.secureString(key, null)
+                    "proxy.user_password",
+                    key -> secureString(key, null)
             );
 
     public static final Setting.AffixSetting<String> PROJECT_ID =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.project_id",
-                    key -> Setting.simpleString(key, Setting.Property.NodeScope)
+                    "project_id",
+                    key -> simpleString(key, Setting.Property.NodeScope)
             );
 
     public static final Setting.AffixSetting<Integer> CONNECTION_TIMEOUT =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.connection_timeout",
-                    key -> Setting.intSetting(key, -1, -1, Setting.Property.NodeScope)
+                    "connection_timeout",
+                    key -> Setting.intSetting(key, -1, Setting.Property.NodeScope)
             );
 
     public static final Setting.AffixSetting<Integer> READ_TIMEOUT =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.read_timeout",
-                    key -> Setting.intSetting(key, -1, -1, Setting.Property.NodeScope)
+                    "read_timeout",
+                    key -> Setting.intSetting(key, -1, Setting.Property.NodeScope)
             );
 
-    /** The number of retries to use when an GCS request fails. */
+    /**
+     * The number of retries to use when an GCS request fails.
+     */
     public static final Setting.AffixSetting<Integer> MAX_RETRIES_SETTING =
             Setting.affixKeySetting(
                     GCS_PREFIX,
-                    "client.max_retries",
-                    key -> Setting.intSetting(key, 3, 0, Setting.Property.NodeScope)
+                    "max_retries",
+                    key -> Setting.intSetting(key, 0, Setting.Property.NodeScope)
+            );
+
+    static final int MIN_WRITE_BUFFER_SIZE = 256 * 1024;
+
+    static final int MAX_WRITE_BUFFER_SIZE = 16 * 1024 * 1024;
+
+    /** The GCS SDK's own chunk size for resumable uploads. */
+    static final int DEFAULT_WRITE_BUFFER_SIZE = 16 * 1024 * 1024;
+
+    /**
+     * Upper bound of the heap buffer the GCS SDK allocates for every resumable upload. Each full buffer is one upload
+     * request. A blob smaller than this gets a buffer of its own size.
+     */
+    public static final Setting.AffixSetting<ByteSizeValue> WRITE_BUFFER_SIZE =
+            Setting.affixKeySetting(
+                    GCS_PREFIX,
+                    "write_buffer_size",
+                    key -> Setting.byteSizeSetting(key,
+                            new ByteSizeValue(DEFAULT_WRITE_BUFFER_SIZE),
+                            new ByteSizeValue(MIN_WRITE_BUFFER_SIZE),
+                            new ByteSizeValue(MAX_WRITE_BUFFER_SIZE),
+                            Setting.Property.NodeScope)
             );
 
     private final byte[] publicKey;
 
     private final byte[] privateKey;
 
-    private final String projectId;
+    private final byte[] gcsCredentials;
 
-    private final GoogleCredentials gcsCredentials;
+    private final String projectId;
 
     private final int connectionTimeout;
 
     private final int readTimeout;
 
-    /** The number of retries to use for the GCS client. */
+    /**
+     * The number of retries to use for the GCS client.
+     */
     private final int maxRetries;
 
     private final String proxyUsername;
@@ -141,17 +179,20 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
 
     private final int proxyPort;
 
+    private final int writeBufferSize;
+
     private GcsClientSettings(final byte[] publicKey,
                               final byte[] privateKey,
                               final String projectId,
-                              final GoogleCredentials gcsCredentials,
+                              final byte[] gcsCredentials,
                               final int connectionTimeout,
                               final int readTimeout,
                               final int maxRetries,
                               final String proxyHost,
                               final int proxyPort,
                               final String proxyUsername,
-                              final char[] proxyUserPassword) {
+                              final char[] proxyUserPassword,
+                              final int writeBufferSize) {
         this.publicKey = publicKey;
         this.privateKey = privateKey;
         this.projectId = projectId;
@@ -163,25 +204,29 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
         this.proxyPort = proxyPort;
         this.proxyUsername = proxyUsername;
         this.proxyUserPassword = proxyUserPassword;
+        this.writeBufferSize = writeBufferSize;
     }
 
     public static Map<String, GcsClientSettings> create(final Settings settings) throws IOException {
         if (settings.isEmpty()) {
             throw new IllegalArgumentException("Settings for GC storage hasn't been set");
         }
-        final Set<String> clientNames = settings.getGroups(GCS_PREFIX).keySet();
         final var clientSettings = new HashMap<String, GcsClientSettings>();
+        final Set<String> clientNames = settings.getGroups(GCS_PREFIX, true).keySet();
         for (final var clientName : clientNames) {
             clientSettings.put(clientName, createSettings(clientName, settings));
         }
         return Map.copyOf(clientSettings);
     }
 
+    private static boolean hasLegacyDefaultOrLegacyCredentials(final Settings settings) {
+        return getConfigValue(settings, DEFAULT_CLIENT_NAME, CREDENTIALS_FILE_SETTING) != null
+                || getConfigValue(settings, DEFAULT_CLIENT_NAME, PUBLIC_KEY_FILE) != null
+                || getConfigValue(settings, DEFAULT_CLIENT_NAME, PRIVATE_KEY_FILE) != null;
+    }
+
     private static GcsClientSettings createSettings(
             final String clientName, final Settings settings) throws IOException {
-        checkSettings(CREDENTIALS_FILE_SETTING, clientName, settings);
-        checkSettings(PUBLIC_KEY_FILE, clientName, settings);
-        checkSettings(PRIVATE_KEY_FILE, clientName, settings);
         if (PROXY_PORT.getConcreteSettingForNamespace(clientName).exists(settings)
                 && PROXY_PORT.getConcreteSettingForNamespace(clientName).get(settings) < 0) {
             throw new IllegalArgumentException("Settings with name " + PROXY_PORT.getKey() + " must be greater than 0");
@@ -190,14 +235,15 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                 readInputStream(getConfigValue(settings, clientName, PUBLIC_KEY_FILE)),
                 readInputStream(getConfigValue(settings, clientName, PRIVATE_KEY_FILE)),
                 getConfigValue(settings, clientName, PROJECT_ID),
-                loadCredentials(settings, clientName),
+                readInputStream(getConfigValue(settings, clientName, CREDENTIALS_FILE_SETTING)),
                 getConfigValue(settings, clientName, CONNECTION_TIMEOUT),
                 getConfigValue(settings, clientName, READ_TIMEOUT),
                 getConfigValue(settings, clientName, MAX_RETRIES_SETTING),
                 getConfigValue(settings, clientName, PROXY_HOST),
                 getConfigValue(settings, clientName, PROXY_PORT),
                 getConfigValue(settings, clientName, PROXY_USER_NAME).toString(),
-                getConfigValue(settings, clientName, PROXY_USER_PASSWORD).getChars()
+                getConfigValue(settings, clientName, PROXY_USER_PASSWORD).getChars(),
+                Math.toIntExact(getConfigValue(settings, clientName, WRITE_BUFFER_SIZE).getBytes())
         );
     }
 
@@ -223,7 +269,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
         return projectId;
     }
 
-    public GoogleCredentials gcsCredentials() {
+    public byte[] gcsCredentials() {
         return gcsCredentials;
     }
 
@@ -258,4 +304,9 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
     public int getMaxRetries() {
         return maxRetries;
     }
+
+    public int writeBufferSize() {
+        return writeBufferSize;
+    }
+
 }

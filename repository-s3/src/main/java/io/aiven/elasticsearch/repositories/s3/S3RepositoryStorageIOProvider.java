@@ -28,8 +28,8 @@ import org.opensearch.common.blobstore.BlobStoreException;
 import org.opensearch.common.collect.Tuple;
 import org.opensearch.common.settings.Setting;
 import org.opensearch.common.settings.Settings;
-import org.opensearch.common.unit.ByteSizeUnit;
-import org.opensearch.common.unit.ByteSizeValue;
+import org.opensearch.core.common.unit.ByteSizeUnit;
+import org.opensearch.core.common.unit.ByteSizeValue;
 
 import io.aiven.elasticsearch.repositories.CommonSettings;
 import io.aiven.elasticsearch.repositories.Permissions;
@@ -57,14 +57,14 @@ public class S3RepositoryStorageIOProvider extends RepositoryStorageIOProvider<A
     static final Setting<ByteSizeValue> MULTIPART_UPLOAD_PART_SIZE =
             Setting.byteSizeSetting(
                     "multipart_upload_part_size",
-                    new ByteSizeValue(100, ByteSizeUnit.MB),
-                    new ByteSizeValue(100, ByteSizeUnit.MB),
+                    new ByteSizeValue(5, ByteSizeUnit.MB),
+                    new ByteSizeValue(5, ByteSizeUnit.MB),
                     new ByteSizeValue(5, ByteSizeUnit.GB),
                     Setting.Property.NodeScope,
                     Setting.Property.Dynamic);
 
-    public S3RepositoryStorageIOProvider(final Map<String, S3ClientSettings> clientSettings) {
-        super(new S3ClientProvider(), clientSettings);
+    public S3RepositoryStorageIOProvider() {
+        super(new S3ClientProvider());
     }
 
     @Override

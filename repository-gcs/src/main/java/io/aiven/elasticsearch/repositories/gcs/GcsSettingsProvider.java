@@ -17,25 +17,46 @@
 package io.aiven.elasticsearch.repositories.gcs;
 
 import java.io.IOException;
+import java.security.KeyPair;
+import java.util.Map;
 
+import org.opensearch.common.crypto.CryptoHandler;
 import org.opensearch.common.settings.Settings;
 
+import io.aiven.elasticsearch.crypto.cipher.AwsMessageFormatCryptoPlugin;
+import io.aiven.elasticsearch.crypto.provider.RsaKeyProviderPlugin;
+import io.aiven.elasticsearch.crypto.provider.RsaMasterKeyProvider;
 import io.aiven.elasticsearch.repositories.Permissions;
-import io.aiven.elasticsearch.repositories.RepositorySettingsProvider;
+import io.aiven.elasticsearch.repositories.RepositorySettingsService;
 import io.aiven.elasticsearch.repositories.RepositoryStorageIOProvider;
 
 import com.google.cloud.storage.Storage;
 
-public class GcsSettingsProvider extends RepositorySettingsProvider<Storage, GcsClientSettings> {
+public class GcsSettingsProvider extends RepositorySettingsService<Storage, GcsClientSettings> {
+
+    public GcsSettingsProvider() {
+        super();
+    }
 
     @Override
-    protected RepositoryStorageIOProvider<Storage, GcsClientSettings> createRepositoryStorageIOProvider(
-            final Settings settings) throws IOException {
+    protected Map<String, GcsClientSettings> getEffectiveClientSettings(final Settings settings) throws IOException {
+        return  Permissions.doPrivileged(() -> GcsClientSettings.create(settings));
+    }
 
-        return Permissions.doPrivileged(() -> {
-            final var gcsClientSettings = GcsClientSettings.create(settings);
-            return new GcsRepositoryStorageIOProvider(gcsClientSettings);
-        });
+    @Override
+    protected RepositoryStorageIOProvider<Storage, GcsClientSettings> createRepositoryStorageIOProvider() {
+        return new GcsRepositoryStorageIOProvider();
+    }
+
+    @Override
+    public boolean supportsEncryptionFormatV2() {
+        return true;
+    }
+
+    @Override
+    protected CryptoHandler<?, ?> createCryptoHandler(final KeyPair keyPair, final String keyProviderName) {
+        return new AwsMessageFormatCryptoPlugin().getOrCreateCryptoHandler(
+            new RsaMasterKeyProvider(keyPair), keyProviderName, RsaKeyProviderPlugin.TYPE, () -> { });
     }
 
 }

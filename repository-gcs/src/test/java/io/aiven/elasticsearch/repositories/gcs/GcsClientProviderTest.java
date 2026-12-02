@@ -58,9 +58,10 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                         .put("some_settings_1", 20)
                         .put("some_settings_2", 210)
                         .build();
+        final var gcsClientSettings = GcsClientSettings.create(settings).get("default");
         final var client =
                 gcsClientProvider.buildClientIfNeeded(
-                        GcsClientSettings.create(settings).get("default"),
+                        gcsClientSettings,
                         repoSettings
                 ).v2();
 
@@ -71,9 +72,104 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
         assertEquals(GcsClientProvider.HTTP_USER_AGENT, client.getOptions().getUserAgent());
         assertEquals("some_project", client.getOptions().getProjectId());
 
-        assertEquals(loadCredentials(), client.getOptions().getCredentials());
+        assertEquals(loadCredentials(gcsClientSettings), client.getOptions().getCredentials());
         assertEquals(3, client.getOptions().getRetrySettings().getMaxAttempts());
     }
+
+    @Test
+    void provideInitializationWithDifferentClients() throws Exception {
+        final var gcsClientProvider = new GcsClientProvider();
+
+        final var secureSettings = createFullSecureSettingsWithProxyUsernameAndPassword();
+        secureSettings.setFile(
+                GcsClientSettings.CREDENTIALS_FILE_SETTING.getConcreteSettingForNamespace("additional").getKey(),
+                getClass().getClassLoader().getResourceAsStream("test2_gcs_creds.json")
+        ).setFile(
+                GcsClientSettings.PRIVATE_KEY_FILE.getConcreteSettingForNamespace("additional").getKey(),
+                Files.newInputStream(privateKeyPem)
+        ).setFile(
+                GcsClientSettings.PUBLIC_KEY_FILE.getConcreteSettingForNamespace("additional").getKey(),
+                Files.newInputStream(publicKeyPem)
+        ).setString(
+                GcsClientSettings.PROXY_USER_NAME.getConcreteSettingForNamespace("additional").getKey(),
+                "some2_user_name"
+        ).setString(
+                GcsClientSettings.PROXY_USER_PASSWORD.getConcreteSettingForNamespace("additional").getKey(),
+                "some2_user_password"
+        );
+
+        final var proxySettingsWithUsernameAndPassword = Settings.builder()
+                .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), "base_path/")
+                .put(GcsClientSettings.CONNECTION_TIMEOUT.getConcreteSettingForNamespace("default").getKey(), 1)
+                .put(GcsClientSettings.READ_TIMEOUT.getConcreteSettingForNamespace("default").getKey(), 2)
+                .put(GcsClientSettings.PROXY_HOST.getConcreteSettingForNamespace("default").getKey(), "socks.test.io")
+                .put(GcsClientSettings.PROXY_PORT.getConcreteSettingForNamespace("default").getKey(), 1234)
+                .put(GcsClientSettings.PROJECT_ID.getConcreteSettingForNamespace("default").getKey(), "some_project")
+                .put(GcsClientSettings.CONNECTION_TIMEOUT.getConcreteSettingForNamespace("additional").getKey(), 100)
+                .put(GcsClientSettings.READ_TIMEOUT.getConcreteSettingForNamespace("additional").getKey(), 101)
+                .put(GcsClientSettings.PROXY_HOST.getConcreteSettingForNamespace("additional").getKey(), "socks2.test.io")
+                .put(GcsClientSettings.PROXY_PORT.getConcreteSettingForNamespace("additional").getKey(), 5678)
+                .put(GcsClientSettings.PROJECT_ID.getConcreteSettingForNamespace("additional").getKey(), "some2_project")
+                .setSecureSettings(secureSettings).build();
+
+        final var clientSettings = GcsClientSettings.create(proxySettingsWithUsernameAndPassword);
+
+        final var defaultClient = gcsClientProvider
+                .buildClientIfNeeded(
+                        clientSettings.get("default"),
+                        Settings.builder()
+                                .put("some_settings_1", 20)
+                                .put("some_settings_2", 210)
+                                .build()
+
+                ).v2();
+
+        final var additionalClient = gcsClientProvider
+                .buildClientIfNeeded(
+                        clientSettings.get("additional"),
+                        Settings.builder()
+                                .put("some_settings_3", 21)
+                                .put("some_settings_4", 220)
+                                .build()
+                ).v2();
+
+        assertTrue(defaultClient.getOptions().getTransportOptions() instanceof HttpTransportOptions);
+
+        final var defaultHttpTransportOptions = (HttpTransportOptions) defaultClient.getOptions().getTransportOptions();
+        final var defaultNetHttpTransport = (NetHttpTransport) defaultHttpTransportOptions.getHttpTransportFactory().create();
+
+        final var defaultProxy = extractProxy(defaultNetHttpTransport);
+        final var defaultInetSocketAddress = (InetSocketAddress) defaultProxy.address();
+
+        assertEquals(1, defaultHttpTransportOptions.getConnectTimeout());
+        assertEquals(2, defaultHttpTransportOptions.getReadTimeout());
+        assertEquals(GcsClientProvider.HTTP_USER_AGENT, defaultClient.getOptions().getUserAgent());
+        assertEquals("some_project", defaultClient.getOptions().getProjectId());
+
+        assertEquals("socks.test.io", defaultInetSocketAddress.getHostName());
+        assertEquals(1234, defaultInetSocketAddress.getPort());
+        assertEquals(loadCredentials(clientSettings.get("default")), defaultClient.getOptions().getCredentials());
+        assertEquals(3, defaultClient.getOptions().getRetrySettings().getMaxAttempts());
+
+        assertTrue(additionalClient.getOptions().getTransportOptions() instanceof HttpTransportOptions);
+
+        final var additionalHttpTransportOptions = (HttpTransportOptions) additionalClient.getOptions().getTransportOptions();
+        final var additionalNetHttpTransport = (NetHttpTransport) additionalHttpTransportOptions.getHttpTransportFactory().create();
+
+        final var additionalProxy = extractProxy(additionalNetHttpTransport);
+        final var additionalInetSocketAddress = (InetSocketAddress) additionalProxy.address();
+
+        assertEquals(100, additionalHttpTransportOptions.getConnectTimeout());
+        assertEquals(101, additionalHttpTransportOptions.getReadTimeout());
+        assertEquals(GcsClientProvider.HTTP_USER_AGENT, additionalClient.getOptions().getUserAgent());
+        assertEquals("some2_project", additionalClient.getOptions().getProjectId());
+
+        assertEquals("socks2.test.io", additionalInetSocketAddress.getHostName());
+        assertEquals(5678, additionalInetSocketAddress.getPort());
+        assertEquals(loadCredentials(clientSettings.get("additional")), additionalClient.getOptions().getCredentials());
+        assertEquals(3, additionalClient.getOptions().getRetrySettings().getMaxAttempts());
+    }
+
 
     @Test
     void provideInitializationWithProxyConfigurationWithUsernameAndPassword() throws Exception {
@@ -91,10 +187,11 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                         .put("some_settings_1", 20)
                         .put("some_settings_2", 210)
                         .build();
+        final var gcsClientSettings = GcsClientSettings.create(proxySettingsWithUsernameAndPassword).get("default");
 
         final var client = gcsClientProvider
                 .buildClientIfNeeded(
-                        GcsClientSettings.create(proxySettingsWithUsernameAndPassword).get("default"),
+                        gcsClientSettings,
                         repoSettings
                 ).v2();
 
@@ -113,7 +210,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
 
         assertEquals("socks.test.io", inetSocketAddress.getHostName());
         assertEquals(1234, inetSocketAddress.getPort());
-        assertEquals(loadCredentials(), client.getOptions().getCredentials());
+        assertEquals(loadCredentials(gcsClientSettings), client.getOptions().getCredentials());
         assertEquals(3, client.getOptions().getRetrySettings().getMaxAttempts());
     }
 
@@ -128,6 +225,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                 .put(GcsClientSettings.PROXY_PORT.getConcreteSettingForNamespace("default").getKey(), 12345)
                 .put(GcsClientSettings.PROJECT_ID.getConcreteSettingForNamespace("default").getKey(), "some_project")
                 .setSecureSettings(createFullSecureSettings()).build();
+        final var gcsClientSettings = GcsClientSettings.create(proxySettingsWithoutUsernameAndPassword).get("default");
         final var repoSettings =
                 Settings.builder()
                         .put("some_settings_1", 20)
@@ -135,7 +233,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                         .build();
         final var client = gcsClientProvider
                 .buildClientIfNeeded(
-                        GcsClientSettings.create(proxySettingsWithoutUsernameAndPassword).get("default"),
+                        gcsClientSettings,
                         repoSettings
                 ).v2();
 
@@ -154,7 +252,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
 
         assertEquals("socks5.test.io", inetSocketAddress.getHostName());
         assertEquals(12345, inetSocketAddress.getPort());
-        assertEquals(loadCredentials(), client.getOptions().getCredentials());
+        assertEquals(loadCredentials(gcsClientSettings), client.getOptions().getCredentials());
         assertEquals(3, client.getOptions().getRetrySettings().getMaxAttempts());
     }
 
@@ -168,10 +266,10 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                         .put("some_settings_1", 20)
                         .put("some_settings_2", 210)
                         .build();
-
+        final var gcsClientSettings = GcsClientSettings.create(settings).get("default");
         final var client = gcsClientProvider
                 .buildClientIfNeeded(
-                        GcsClientSettings.create(settings).get("default"),
+                        gcsClientSettings,
                         repoSettings
                 ).v2();
         assertNotNull(client);
@@ -184,7 +282,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
         assertEquals(3, client.getOptions().getRetrySettings().getMaxAttempts());
         //skip project id since GCS client returns default one
 
-        assertEquals(loadCredentials(), client.getOptions().getCredentials());
+        assertEquals(loadCredentials(gcsClientSettings), client.getOptions().getCredentials());
     }
 
     @Test
@@ -197,10 +295,10 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                         .put(MAX_RETRIES.getKey(), 20)
                         .put("some_settings_2", 210)
                         .build();
-
+        final var gcsClientSettings = GcsClientSettings.create(settings).get("default");
         final var client = gcsClientProvider
                 .buildClientIfNeeded(
-                        GcsClientSettings.create(settings).get("default"),
+                        gcsClientSettings,
                         repoSettings
                 ).v2();
         assertNotNull(client);
@@ -213,7 +311,7 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
         assertEquals(20, client.getOptions().getRetrySettings().getMaxAttempts());
         //skip project id since GCS client returns default one
 
-        assertEquals(loadCredentials(), client.getOptions().getCredentials());
+        assertEquals(loadCredentials(gcsClientSettings), client.getOptions().getCredentials());
     }
 
     private Proxy extractProxy(final NetHttpTransport netHttpTransport) throws Exception {
@@ -263,41 +361,9 @@ class GcsClientProviderTest extends RsaKeyAwareTest {
                 );
     }
 
-    private DummySecureSettings createNoGcsCredentialFileSettings() throws IOException {
-        return new DummySecureSettings()
-                .setFile(
-                        GcsClientSettings.PUBLIC_KEY_FILE.getConcreteSettingForNamespace("default").getKey(),
-                        Files.newInputStream(publicKeyPem)
-                ).setFile(
-                        GcsClientSettings.PRIVATE_KEY_FILE.getConcreteSettingForNamespace("default").getKey(),
-                        Files.newInputStream(privateKeyPem)
-                );
-    }
-
-    private DummySecureSettings createPublicRsaKeyOnlySecureSettings() throws IOException {
-        return new DummySecureSettings()
-                .setFile(
-                        GcsClientSettings.CREDENTIALS_FILE_SETTING.getConcreteSettingForNamespace("default").getKey(),
-                        getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json")
-                ).setFile(
-                        GcsClientSettings.PUBLIC_KEY_FILE.getConcreteSettingForNamespace("default").getKey(),
-                        Files.newInputStream(publicKeyPem));
-    }
-
-    private DummySecureSettings createPrivateRsaKeyOnlySecureSettings() throws IOException {
-        return new DummySecureSettings()
-                .setFile(
-                        GcsClientSettings.CREDENTIALS_FILE_SETTING.getConcreteSettingForNamespace("default").getKey(),
-                        getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json")
-                ).setFile(
-                        GcsClientSettings.PRIVATE_KEY_FILE.getConcreteSettingForNamespace("default").getKey(),
-                        Files.newInputStream(privateKeyPem)
-                );
-    }
-
-    GoogleCredentials loadCredentials() throws IOException {
+    GoogleCredentials loadCredentials(final GcsClientSettings gcsClientSettings) throws IOException {
         try (final var in = getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json")) {
-            return UserCredentials.fromStream(in);
+            return UserCredentials.fromStream(in, GcsClientProvider.createHttpTransportFactory(gcsClientSettings));
         }
     }
 

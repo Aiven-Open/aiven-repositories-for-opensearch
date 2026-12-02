@@ -22,14 +22,13 @@ import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 import org.opensearch.common.collect.Tuple;
 import org.opensearch.common.settings.Settings;
-import org.opensearch.core.internal.io.Streams;
 
 import io.aiven.elasticsearch.repositories.io.CryptoIOProvider;
 import io.aiven.elasticsearch.repositories.metadata.EncryptedRepositoryMetadata;
@@ -43,28 +42,32 @@ import static io.aiven.elasticsearch.repositories.BlobStoreRepository.BUFFER_SIZ
 public abstract class RepositoryStorageIOProvider<C, S extends CommonSettings.ClientSettings>
         implements CommonSettings.RepositorySettings, Closeable {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(RepositorySettingsProvider.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(RepositoryStorageIOProvider.class);
 
     public static final String REPOSITORY_METADATA_FILE_NAME = "repository_metadata.json";
-
-    private final Map<String, S> clientSettings;
 
     private SecretKey encryptionKey;
 
     private final ClientProvider<C, S> clientProvider;
 
-    public RepositoryStorageIOProvider(final ClientProvider<C, S> clientProvider, final Map<String, S> clientSettings) {
+    public RepositoryStorageIOProvider(final ClientProvider<C, S> clientProvider) {
         this.clientProvider = clientProvider;
-        this.clientSettings = clientSettings;
     }
 
-    public StorageIO createStorageIO(final String basePath, final Settings repositorySettings) throws IOException {
+    public StorageIO createStorageIO(
+        final String basePath,
+        final S clientSettings,
+        final Settings repositorySettings,
+        final boolean clear
+    ) throws IOException {
+        if (clear) {
+            close();
+        }
+
         final var bufferSize = Math.toIntExact(BUFFER_SIZE_SETTING.get(repositorySettings).getBytes());
         final var encProviderAndClient =
                 Permissions.doPrivileged(() -> {
-                    final String clientName = CLIENT_NAME.get(repositorySettings);
-                    final var c =
-                            clientProvider.buildClientIfNeeded(clientSettings.get(clientName), repositorySettings);
+                    final var c = clientProvider.buildClientIfNeeded(clientSettings, repositorySettings);
                     createOrRestoreEncryptionKey(c.v2(), c.v1(), basePath, repositorySettings);
                     return c;
                 });
@@ -75,51 +78,99 @@ public abstract class RepositoryStorageIOProvider<C, S extends CommonSettings.Cl
         );
     }
 
+    public StorageIO createStoredStorageIO(
+        final S clientSettings,
+        final Settings repositorySettings,
+        final boolean clear
+    ) throws IOException {
+        if (clear) {
+            close();
+        }
+        final var client = Permissions.doPrivileged(
+                () -> clientProvider.buildClientIfNeeded(clientSettings, repositorySettings).v2());
+        return createStorageIOFor(client, repositorySettings, CryptoIOProvider.NO_OP_CRYPTO_PROVIDER);
+    }
+
+    public KeyPair keyPair(final S clientSettings, final Settings repositorySettings) throws IOException {
+        return Permissions.doPrivileged(
+                () -> clientProvider.buildClientIfNeeded(clientSettings, repositorySettings).v1().keyPair());
+    }
+
+    /**
+     * Storage IO for the blobs compressed and encrypted with the key from {@value #REPOSITORY_METADATA_FILE_NAME}.
+     * Returns {@code null} when the base path has no such file. Never creates the file.
+     */
+    public StorageIO createRepositoryKeyStorageIO(
+        final String basePath,
+        final S clientSettings,
+        final Settings repositorySettings
+    ) throws IOException {
+        final var bufferSize = Math.toIntExact(BUFFER_SIZE_SETTING.get(repositorySettings).getBytes());
+        final var client = Permissions.doPrivileged(() -> {
+            final var c = clientProvider.buildClientIfNeeded(clientSettings, repositorySettings);
+            if (Objects.isNull(encryptionKey)) {
+                encryptionKey = readEncryptionKey(c.v2(), c.v1(), basePath, repositorySettings);
+            }
+            return c.v2();
+        });
+        if (Objects.isNull(encryptionKey)) {
+            return null;
+        }
+        return createStorageIOFor(client, repositorySettings, new CryptoIOProvider(encryptionKey, bufferSize));
+    }
+
+    private SecretKey readEncryptionKey(final C client,
+                                        final EncryptionKeyProvider encryptionKeyProvider,
+                                        final String basePath,
+                                        final Settings repositorySettings) throws IOException {
+        final var repositoryMetadataFilePath = basePath + REPOSITORY_METADATA_FILE_NAME;
+        // The repository metadata file holds the encryption key wrapped with RSA, so it is
+        // read and written as is, without the AES and zstd layer used for regular blobs.
+        final var encKeyRepoMetadata = createStorageIOFor(client, repositorySettings, CryptoIOProvider.NO_OP_CRYPTO_PROVIDER);
+        if (!encKeyRepoMetadata.exists(repositoryMetadataFilePath)) {
+            return null;
+        }
+        LOGGER.info("Restore encryption key for repository. Path: {}", repositoryMetadataFilePath);
+        try (final var in = encKeyRepoMetadata.read(repositoryMetadataFilePath)) {
+            return new EncryptedRepositoryMetadata(encryptionKeyProvider).deserialize(in.readAllBytes());
+        }
+    }
+
     private void createOrRestoreEncryptionKey(final C client,
                                               final EncryptionKeyProvider encryptionKeyProvider,
                                               final String basePath,
                                               final Settings repositorySettings) throws IOException {
+        
+        final var repositoryMetadataFilePath = basePath + REPOSITORY_METADATA_FILE_NAME;
+        final var encKeyRepoMetadata = createStorageIOFor(client, repositorySettings, CryptoIOProvider.NO_OP_CRYPTO_PROVIDER);
+        final var repositoryMetadata = new EncryptedRepositoryMetadata(encryptionKeyProvider);
+            
         if (Objects.isNull(encryptionKey)) {
-            final var repositoryMetadataFilePath = basePath + REPOSITORY_METADATA_FILE_NAME;
-            final var encKeyRepoMetadata =
-                    // restore a repository metadata file which contains the encryption key
-                    // encrypted without compression and use different Cipher compare to
-                    // regular backup files, that's why CryptoIOProvider reads/writes directly to
-                    // the storage without compression and encryption, and it doesn't use encryption key and buffer size
-                    createStorageIOFor(client, repositorySettings, new CryptoIOProvider(null, 0) {
-                        @Override
-                        public InputStream decryptAndDecompress(final InputStream in) throws IOException {
-                            return in;
-                        }
-
-                        @Override
-                        public long compressAndEncrypt(final InputStream in,
-                                                       final OutputStream out) throws IOException {
-                            return Streams.copy(in, out);
-                        }
-
-                    });
-            final var repositoryMetadata = new EncryptedRepositoryMetadata(encryptionKeyProvider);
-            if (encKeyRepoMetadata.exists(repositoryMetadataFilePath)) {
-                LOGGER.info("Restore encryption key for repository. Path: {}", repositoryMetadataFilePath);
-                try (final var in = encKeyRepoMetadata.read(repositoryMetadataFilePath)) {
-                    encryptionKey = repositoryMetadata.deserialize(in.readAllBytes());
-                }
-            } else {
-                LOGGER.info("Create new encryption key for repository. Path: {}", repositoryMetadataFilePath);
-                encryptionKey = encryptionKeyProvider.createKey();
-                final var repoMetadata = repositoryMetadata.serialize(encryptionKey);
-                encKeyRepoMetadata.write(repositoryMetadataFilePath, new ByteArrayInputStream(repoMetadata),
-                        repoMetadata.length, true);
+            encryptionKey = readEncryptionKey(client, encryptionKeyProvider, basePath, repositorySettings);
+            if (Objects.nonNull(encryptionKey)) {
+                return;
             }
+            LOGGER.info("Create new encryption key for repository. Path: {}", repositoryMetadataFilePath);
+            encryptionKey = encryptionKeyProvider.createKey();
+            final var repoMetadata = repositoryMetadata.serialize(encryptionKey);
+            encKeyRepoMetadata.write(repositoryMetadataFilePath, new ByteArrayInputStream(repoMetadata),
+                    repoMetadata.length, true);
+        } else if (!encKeyRepoMetadata.exists(repositoryMetadataFilePath)) {
+            // While plugin does not support it directly we are fine in having same encryption key in all repositories.
+            // This bit makes sure used encryption key is written to the all repositories metadata file.
+            LOGGER.info(
+                "Metadata file does not exist, write already created encryption key to the repository. Path: {}",
+                repositoryMetadataFilePath
+            );
+            final var repoMetadata = repositoryMetadata.serialize(encryptionKey);
+            encKeyRepoMetadata.write(repositoryMetadataFilePath, new ByteArrayInputStream(repoMetadata),
+                repoMetadata.length, true);
         }
     }
 
     @Override
     public void close() throws IOException {
-        if (Objects.nonNull(clientProvider)) {
-            clientProvider.close();
-        }
+        clientProvider.close();
         encryptionKey = null;
     }
 
@@ -147,6 +198,9 @@ public abstract class RepositoryStorageIOProvider<C, S extends CommonSettings.Cl
 
         Map<String, Long> listFiles(final String path, final String prefix) throws IOException;
 
+        default InputStream read(final String blobName, final long position, final long length) throws IOException {
+            throw new UnsupportedOperationException("Ranged read is not supported by " + getClass().getSimpleName());
+        }
     }
 
 }

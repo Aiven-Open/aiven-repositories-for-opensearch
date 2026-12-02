@@ -22,11 +22,11 @@ dependencies {
     implementation project(':repository-commons')
 
     implementation ("com.amazonaws:aws-java-sdk-s3:$awsVerison") {
-        exclude group: "com.fasterxml.jackson.core", module: "jackson-core"
-        exclude group: "com.fasterxml.jackson.dataformat", module: "jackson-dataformat-cbor"
         exclude group: "joda-time", module: "joda-time"
     }
 
+
+    testImplementation "org.bouncycastle:bc-fips:2.1.2"
 
     testImplementation project(':repository-commons').sourceSets.test.output
     testImplementation project(':repository-commons').sourceSets.integrationTest.java

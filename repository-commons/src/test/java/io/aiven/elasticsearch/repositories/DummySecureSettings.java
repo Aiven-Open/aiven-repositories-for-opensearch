@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.opensearch.common.settings.SecureSettings;
-import org.opensearch.common.settings.SecureString;
+import org.opensearch.core.common.settings.SecureString;
 
 public class DummySecureSettings implements SecureSettings {
 
@@ -56,9 +56,14 @@ public class DummySecureSettings implements SecureSettings {
         try (final var bytesStream = new ByteArrayOutputStream()) {
             in.transferTo(bytesStream);
             bytesStream.flush();
-            files.put(setting, bytesStream.toByteArray());
-            return this;
+            return setFile(setting, bytesStream.toByteArray());
         }
+    }
+
+    public DummySecureSettings setFile(final String setting,
+                                       final byte[] in) throws IOException {
+        files.put(setting, in);
+        return this;
     }
 
     @Override
