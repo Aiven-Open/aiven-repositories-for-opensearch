@@ -180,6 +180,11 @@ public class GcsRepositoryPluginTest extends RsaKeyAwareTest {
     }
 
     @Test
+    public void testEncryptionFormatV2IsSupported() {
+        assertTrue(new GcsSettingsProvider().supportsEncryptionFormatV2());
+    }
+
+    @Test
     public void testRepositorySettingsBackwardsCompatibility() throws Exception {
         // All settings must fall back to the "default" client if not explicitly set otherwise.
         final Path credentialsFile = tempDir.resolve(CREDENTIALS_JSON);
