@@ -47,7 +47,7 @@ allprojects {
     ext {
         slf4jVersion = "2.0.17"
         opensearchVersion = "3.10.0"
-        supportedFromOpenSearchVersion = "3.10.0"
+        supportedFromOpenSearchVersion = "~3.10.0"
         // OpenSearch 3.10+ ships only Jackson 3 (tools.jackson), so plugins bundle their own Jackson 2
         jacksonDatabind = "2.22.4"
     }
