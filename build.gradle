@@ -47,7 +47,7 @@ allprojects {
     ext {
         slf4jVersion = "2.0.17"
         opensearchVersion = "3.6.0"
-        supportedFromOpenSearchVersion = "3.6.0"
+        supportedFromOpenSearchVersion = "~3.6.0"
         // since jackson-core is in the main classpath
         // plz keep the same version as for OpenSearch
         jacksonDatabind = "2.21.2"
