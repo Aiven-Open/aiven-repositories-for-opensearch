@@ -30,12 +30,12 @@ dependencies {
 
     testImplementation "org.bouncycastle:bc-fips:$bcFipsVersion"
 
-    testImplementation project(':repository-commons').sourceSets.test.output
-    testImplementation project(':repository-commons').sourceSets.integrationTest.java
+    testImplementation project.project(':repository-commons').sourceSets.test.output
+    testImplementation project.project(':repository-commons').sourceSets.integrationTest.java
 
     integrationTestImplementation "com.amazonaws:aws-java-sdk-s3:$awsVerison"
 
-    integrationTestImplementation project(':repository-commons').sourceSets.integrationTest.output
+    integrationTestImplementation project.project(':repository-commons').sourceSets.integrationTest.output
 }
 
 publishing {

@@ -41,7 +41,7 @@ configurations {
 dependencies {
     jmhImplementation project(":repository-gcs")
     jmhImplementation project(":repository-commons")
-    jmhImplementation project(":repository-commons").sourceSets.test.output
+    jmhImplementation project.project(":repository-commons").sourceSets.test.output
     jmhImplementation "com.google.cloud:google-cloud-storage:$gcsVersion"
     jmhImplementation "org.opensearch:opensearch:$opensearchVersion"
     jmhImplementation "org.bouncycastle:bc-fips:$bcFipsVersion"

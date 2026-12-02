@@ -13,20 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import org.gradle.util.DistributionLocator
-import org.gradle.util.GradleVersion
-
 wrapper {
-    distributionType = 'ALL'
-    doLast {
-        final DistributionLocator locator = new DistributionLocator()
-        final GradleVersion version = GradleVersion.version(wrapper.gradleVersion)
-        final URI distributionUri = locator.getDistributionFor(version, wrapper.distributionType.name().toLowerCase(Locale.ENGLISH))
-        final URI sha256Uri = new URI(distributionUri.toString() + ".sha256")
-        final String sha256Sum = new String(sha256Uri.toURL().bytes)
-        wrapper.getPropertiesFile() << "distributionSha256Sum=${sha256Sum}\n"
-        println "Added checksum to wrapper properties"
-    }
+    distributionType = Wrapper.DistributionType.ALL
 }
 
 allprojects {
@@ -47,7 +35,7 @@ allprojects {
     ext {
         slf4jVersion = "2.0.17"
         opensearchVersion = "3.6.0"
-        supportedFromOpenSearchVersion = "3.6.0"
+        supportedFromOpenSearchVersion = "~3.6.0"
         // plz keep the same version as for OpenSearch
         jacksonDatabind = "2.21.2"
         bcFipsVersion = "2.1.2"
@@ -106,13 +94,13 @@ allprojects {
 
     idea {
         module {
-            testSourceDirs += project.sourceSets.integrationTest.java.srcDirs
-            testSourceDirs += project.sourceSets.integrationTest.resources.srcDirs
+            testSources.from(project.sourceSets.integrationTest.java.srcDirs)
+            testResources.from(project.sourceSets.integrationTest.resources.srcDirs)
         }
     }
 
     checkstyle {
-        toolVersion "8.44"
+        toolVersion = "8.44"
         configDirectory.set(rootProject.file("checkstyle/"))
     }
 
@@ -124,7 +112,7 @@ allprojects {
 
     configurations {
         integrationTestImplementation.extendsFrom testImplementation
-        integrationTestRuntime.extendsFrom testRuntime
+        integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
     }
 
     dependencies {
@@ -136,6 +124,7 @@ allprojects {
         testImplementation 'org.junit.jupiter:junit-jupiter:5.8.2'
 
         testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.8.2'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.8.2'
 
         integrationTestImplementation sourceSets.test.output
     }
