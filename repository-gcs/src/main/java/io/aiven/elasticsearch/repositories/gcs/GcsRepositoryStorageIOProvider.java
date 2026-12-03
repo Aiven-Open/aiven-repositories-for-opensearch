@@ -47,6 +47,7 @@ import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageException;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.io.ByteStreams;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,8 +65,15 @@ public class GcsRepositoryStorageIOProvider
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GcsRepositoryStorageIOProvider.class);
 
+    private final GcsClientProvider gcsClientProvider;
+
     public GcsRepositoryStorageIOProvider() {
-        super(new GcsClientProvider());
+        this(new GcsClientProvider());
+    }
+
+    private GcsRepositoryStorageIOProvider(final GcsClientProvider gcsClientProvider) {
+        super(gcsClientProvider);
+        this.gcsClientProvider = gcsClientProvider;
     }
 
     @Override
@@ -75,10 +83,16 @@ public class GcsRepositoryStorageIOProvider
         CommonSettings.RepositorySettings.checkSettings(
                 GcsRepositoryPlugin.REPOSITORY_TYPE, BUCKET_NAME, repositorySettings);
         final var bucketName = BUCKET_NAME.get(repositorySettings);
-        return new GcsStorageIO(storage, bucketName, cryptoIOProvider);
+        return new GcsStorageIO(storage, bucketName, cryptoIOProvider, gcsClientProvider.writeBufferSize());
     }
 
     public static class GcsStorageIO implements StorageIO {
+
+        /**
+         * SDK read buffer. A read is one GET whatever this size is, so it only stages bytes for the caller. It stays
+         * below half of the smallest G1 region (1 MiB), so it is never a humongous allocation.
+         */
+        static final int READ_BUFFER_SIZE = 256 * 1024;
 
         private final Storage storage;
 
@@ -86,10 +100,20 @@ public class GcsRepositoryStorageIOProvider
 
         private final CryptoIOProvider cryptoIOProvider;
 
+        private final int writeBufferSize;
+
         public GcsStorageIO(final Storage storage, final String bucketName, final CryptoIOProvider cryptoIOProvider) {
+            this(storage, bucketName, cryptoIOProvider, GcsClientSettings.DEFAULT_WRITE_BUFFER_SIZE);
+        }
+
+        public GcsStorageIO(final Storage storage,
+                            final String bucketName,
+                            final CryptoIOProvider cryptoIOProvider,
+                            final int writeBufferSize) {
             this.storage = storage;
             this.bucketName = bucketName;
             this.cryptoIOProvider = cryptoIOProvider;
+            this.writeBufferSize = writeBufferSize;
         }
 
         @Override
@@ -109,10 +133,43 @@ public class GcsRepositoryStorageIOProvider
                 try {
                     final int maxAttempts = storage.getOptions().getRetrySettings().getMaxAttempts();
                     final BlobId blobId = BlobId.of(bucketName, blobName);
-                    final var reader = new GcsRetryableReadChannel(storage.reader(blobId), blobId, maxAttempts);
+                    final var channel = storage.reader(blobId);
+                    channel.setChunkSize(READ_BUFFER_SIZE);
+                    final var reader = new GcsRetryableReadChannel(channel, blobId, maxAttempts);
                     return cryptoIOProvider.decryptAndDecompress(Channels.newInputStream(reader));
                 } catch (final StorageException e) {
                     throw new IOException("Failed to read blob [" + blobName + "]");
+                }
+            });
+        }
+
+        @Override
+        public InputStream read(final String blobName, final long position, final long length) throws IOException {
+            if (cryptoIOProvider != CryptoIOProvider.NO_OP_CRYPTO_PROVIDER) {
+                final var in = read(blobName);
+                try {
+                    in.skipNBytes(position);
+                } catch (final IOException e) {
+                    in.close();
+                    throw e;
+                }
+                return ByteStreams.limit(in, length);
+            }
+            return Permissions.doPrivileged(() -> {
+                try {
+                    final int maxAttempts = storage.getOptions().getRetrySettings().getMaxAttempts();
+                    final BlobId blobId = BlobId.of(bucketName, blobName);
+                    final var channel = storage.reader(blobId);
+                    channel.seek(position);
+                    // Without an end offset the client requests the rest of the blob.
+                    channel.limit(position + length);
+                    if (length > 0) {
+                        channel.setChunkSize((int) Math.min(length, READ_BUFFER_SIZE));
+                    }
+                    final var reader = new GcsRetryableReadChannel(channel, blobId, maxAttempts);
+                    return ByteStreams.limit(Channels.newInputStream(reader), length);
+                } catch (final StorageException e) {
+                    throw new IOException("Failed to read blob [" + blobName + "] at position " + position, e);
                 }
             });
         }
@@ -145,6 +202,9 @@ public class GcsRepositoryStorageIOProvider
                     
                     Permissions.doPrivileged(() -> {
                         final var writeChannel = storage.writer(blobInfo, writeOptions);
+                        if (blobSize > 0) {
+                            writeChannel.setChunkSize((int) Math.min(blobSize, writeBufferSize));
+                        }
                         cryptoIOProvider.compressAndEncrypt(
                                 inputStream,
                                 Channels.newOutputStream(new WritableByteChannel() {

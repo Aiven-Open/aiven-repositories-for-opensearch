@@ -18,17 +18,22 @@ package io.aiven.elasticsearch.repositories;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.security.KeyPair;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 
+import org.opensearch.common.crypto.CryptoHandler;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.repositories.RepositoryException;
+
+import io.aiven.elasticsearch.repositories.security.RsaKeysReader;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import static io.aiven.elasticsearch.repositories.CommonSettings.RepositorySettings.CLIENT_NAME;
+import static io.aiven.elasticsearch.repositories.CommonSettings.RepositorySettings.KEY_PROVIDER_NAME;
 import static org.opensearch.common.util.concurrent.ConcurrentCollections.newConcurrentMap;
 
 /**
@@ -62,16 +67,60 @@ public abstract class RepositorySettingsService<T, S extends CommonSettings.Clie
         final boolean clear
     ) throws IOException {
         final String clientName = CLIENT_NAME.get(repositorySettings);
-        final var ioProvider = repositoryStorages.computeIfAbsent(repositoryName,
-                                                                 r -> createRepositoryStorageIOProvider());
-        return ioProvider.createStorageIO(basePath, clientsSettings.get(clientName), repositorySettings, clear);
+        return ioProvider(repositoryName)
+            .createStorageIO(basePath, clientsSettings.get(clientName), repositorySettings, clear);
+    }
+
+    public synchronized RepositoryStorageIOProvider.StorageIO createStoredStorageIO(
+        final String repositoryName,
+        final Settings repositorySettings,
+        final boolean clear
+    ) throws IOException {
+        final String clientName = CLIENT_NAME.get(repositorySettings);
+        return ioProvider(repositoryName).createStoredStorageIO(clientsSettings.get(clientName), repositorySettings, clear);
+    }
+
+    /** See {@link RepositoryStorageIOProvider#createRepositoryKeyStorageIO}. */
+    public synchronized RepositoryStorageIOProvider.StorageIO createRepositoryKeyStorageIO(
+        final String basePath,
+        final String repositoryName,
+        final Settings repositorySettings
+    ) throws IOException {
+        final String clientName = CLIENT_NAME.get(repositorySettings);
+        return ioProvider(repositoryName)
+            .createRepositoryKeyStorageIO(basePath, clientsSettings.get(clientName), repositorySettings);
+    }
+
+    public synchronized CryptoHandler<?, ?> createCryptoHandler(
+        final String repositoryName,
+        final Settings repositorySettings
+    ) throws IOException {
+        final String clientName = CLIENT_NAME.get(repositorySettings);
+        final var keyPair = ioProvider(repositoryName).keyPair(clientsSettings.get(clientName), repositorySettings);
+        return createCryptoHandler(keyPair, KEY_PROVIDER_NAME.get(repositorySettings));
+    }
+
+    public boolean supportsEncryptionFormatV2() {
+        return false;
+    }
+
+    protected CryptoHandler<?, ?> createCryptoHandler(final KeyPair keyPair, final String keyProviderName) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " doesn't support encryption format v2");
+    }
+
+    private RepositoryStorageIOProvider<T, S> ioProvider(final String repositoryName) {
+        return repositoryStorages.computeIfAbsent(repositoryName, r -> createRepositoryStorageIOProvider());
     }
 
     public synchronized void reload(final Settings settings) throws IOException {
         if (settings.isEmpty()) {
             return;
         }
-        clientsSettings = getEffectiveClientSettings(settings);
+        final var loaded = getEffectiveClientSettings(settings);
+        for (final var client : loaded.values()) {
+            RsaKeysReader.readRsaKeyPair(client.publicKey(), client.privateKey());
+        }
+        clientsSettings = loaded;
         generation++;
     }
 
