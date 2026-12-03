@@ -39,7 +39,7 @@ public final class EncryptionKeyProvider
 
     public static final int KEY_SIZE = 256;
 
-    private static final String CIPHER_TRANSFORMATION = "RSA/NONE/OAEPWithSHA3-512AndMGF1Padding";
+    static final String CIPHER_TRANSFORMATION = "RSA/NONE/OAEPWithSHA3-512AndMGF1Padding";
 
     private final KeyGenerator aesKeyGenerator;
 
@@ -67,6 +67,10 @@ public final class EncryptionKeyProvider
 
     public SecretKey createKey() {
         return aesKeyGenerator.generateKey();
+    }
+
+    public KeyPair keyPair() {
+        return rsaKeyPair;
     }
 
     public byte[] encryptKey(final SecretKey secretKey) {
