@@ -34,16 +34,15 @@ public abstract class ClientProvider<C, S extends CommonSettings.ClientSettings>
         final S clientSettings,
         final Settings repositorySettings
     ) {
-        if (Objects.isNull(client)) {
-            client = buildClient(clientSettings, repositorySettings);
-            encryptionKeyProvider =
+        if (Objects.isNull(client) || !repositorySettings.equals(previousRepositorySettings)) {
+            final var newEncryptionKeyProvider =
                 EncryptionKeyProvider.of(clientSettings.publicKey(), clientSettings.privateKey());
-            previousRepositorySettings = repositorySettings;
-        } else if (!previousRepositorySettings.equals(repositorySettings)) {
-            closeClient();
-            encryptionKeyProvider =
-                EncryptionKeyProvider.of(clientSettings.publicKey(), clientSettings.privateKey());
+            if (Objects.nonNull(client)) {
+                closeClient();
+                client = null;
+            }
             client = buildClient(clientSettings, repositorySettings);
+            encryptionKeyProvider = newEncryptionKeyProvider;
             previousRepositorySettings = repositorySettings;
         }
         return Tuple.tuple(encryptionKeyProvider, client);
