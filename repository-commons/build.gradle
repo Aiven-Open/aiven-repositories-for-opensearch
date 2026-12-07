@@ -16,13 +16,12 @@
 
 ext {
     zstdVersion = "1.5.5-5"
-    bcVersion = "2.1.2"
 }
 
 dependencies {
     compileOnly "com.github.luben:zstd-jni:$zstdVersion"
-    compileOnly "org.bouncycastle:bc-fips:${bcVersion}"
+    compileOnly "org.bouncycastle:bc-fips:$bcFipsVersion"
 
     implementation "org.slf4j:slf4j-api:$slf4jVersion"
-    testImplementation "org.bouncycastle:bc-fips:${bcVersion}"
+    testImplementation "org.bouncycastle:bc-fips:$bcFipsVersion"
 }

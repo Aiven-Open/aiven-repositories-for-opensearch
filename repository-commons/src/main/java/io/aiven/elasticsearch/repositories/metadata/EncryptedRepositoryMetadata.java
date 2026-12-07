@@ -19,12 +19,20 @@ package io.aiven.elasticsearch.repositories.metadata;
 import javax.crypto.SecretKey;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Base64;
 
 import io.aiven.elasticsearch.repositories.security.EncryptionKeyProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+/**
+ * Repository metadata for encrypted repositories.
+ *
+ * <p>A V1 blob is just AES-CTR ciphertext plus zstd, with nothing in the blob
+ * saying which key encrypted it. Without the shared repository key from this
+ * file, V1 blobs can't be decrypted.
+ */
 public class EncryptedRepositoryMetadata {
 
     private final EncryptionKeyProvider encryptionKeyProvider;
@@ -32,6 +40,8 @@ public class EncryptedRepositoryMetadata {
     private final ObjectMapper objectMapper;
 
     static final int VERSION = 1;
+
+    static final int MAX_METADATA_BYTES = 64 * 1024;
 
     public EncryptedRepositoryMetadata(final EncryptionKeyProvider encryptionKeyProvider) {
         this.encryptionKeyProvider = encryptionKeyProvider;
@@ -45,7 +55,14 @@ public class EncryptedRepositoryMetadata {
         return objectMapper.writeValueAsBytes(new EncryptionKeyMetadata(encryptedKey, VERSION));
     }
 
+    public SecretKey read(final InputStream in) throws IOException {
+        return deserialize(in.readNBytes(MAX_METADATA_BYTES + 1));
+    }
+
     public SecretKey deserialize(final byte[] metadata) throws IOException {
+        if (metadata.length > MAX_METADATA_BYTES) {
+            throw new IOException("repository_metadata.json exceeds " + MAX_METADATA_BYTES + " bytes");
+        }
         final EncryptionKeyMetadata encryptionKeyMetadata;
         try {
             encryptionKeyMetadata = objectMapper.readValue(metadata, EncryptionKeyMetadata.class);

@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.opensearch.common.settings.Setting;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.core.common.settings.SecureString;
+import org.opensearch.core.common.unit.ByteSizeValue;
 
 import io.aiven.elasticsearch.repositories.CommonSettings;
 
@@ -131,6 +132,28 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                     key -> Setting.intSetting(key, 0, Setting.Property.NodeScope)
             );
 
+    static final int MIN_WRITE_BUFFER_SIZE = 256 * 1024;
+
+    static final int MAX_WRITE_BUFFER_SIZE = 16 * 1024 * 1024;
+
+    /** The GCS SDK's own chunk size for resumable uploads. */
+    static final int DEFAULT_WRITE_BUFFER_SIZE = 16 * 1024 * 1024;
+
+    /**
+     * Upper bound of the heap buffer the GCS SDK allocates for every resumable upload. Each full buffer is one upload
+     * request. A blob smaller than this gets a buffer of its own size.
+     */
+    public static final Setting.AffixSetting<ByteSizeValue> WRITE_BUFFER_SIZE =
+            Setting.affixKeySetting(
+                    GCS_PREFIX,
+                    "write_buffer_size",
+                    key -> Setting.byteSizeSetting(key,
+                            new ByteSizeValue(DEFAULT_WRITE_BUFFER_SIZE),
+                            new ByteSizeValue(MIN_WRITE_BUFFER_SIZE),
+                            new ByteSizeValue(MAX_WRITE_BUFFER_SIZE),
+                            Setting.Property.NodeScope)
+            );
+
     private final byte[] publicKey;
 
     private final byte[] privateKey;
@@ -156,6 +179,8 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
 
     private final int proxyPort;
 
+    private final int writeBufferSize;
+
     private GcsClientSettings(final byte[] publicKey,
                               final byte[] privateKey,
                               final String projectId,
@@ -166,7 +191,8 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                               final String proxyHost,
                               final int proxyPort,
                               final String proxyUsername,
-                              final char[] proxyUserPassword) {
+                              final char[] proxyUserPassword,
+                              final int writeBufferSize) {
         this.publicKey = publicKey;
         this.privateKey = privateKey;
         this.projectId = projectId;
@@ -178,6 +204,7 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
         this.proxyPort = proxyPort;
         this.proxyUsername = proxyUsername;
         this.proxyUserPassword = proxyUserPassword;
+        this.writeBufferSize = writeBufferSize;
     }
 
     public static Map<String, GcsClientSettings> create(final Settings settings) throws IOException {
@@ -215,7 +242,8 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
                 getConfigValue(settings, clientName, PROXY_HOST),
                 getConfigValue(settings, clientName, PROXY_PORT),
                 getConfigValue(settings, clientName, PROXY_USER_NAME).toString(),
-                getConfigValue(settings, clientName, PROXY_USER_PASSWORD).getChars()
+                getConfigValue(settings, clientName, PROXY_USER_PASSWORD).getChars(),
+                Math.toIntExact(getConfigValue(settings, clientName, WRITE_BUFFER_SIZE).getBytes())
         );
     }
 
@@ -275,6 +303,10 @@ public class GcsClientSettings implements CommonSettings.ClientSettings {
 
     public int getMaxRetries() {
         return maxRetries;
+    }
+
+    public int writeBufferSize() {
+        return writeBufferSize;
     }
 
 }
