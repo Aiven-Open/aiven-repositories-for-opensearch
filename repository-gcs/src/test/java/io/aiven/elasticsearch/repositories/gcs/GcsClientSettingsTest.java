@@ -75,6 +75,41 @@ class GcsClientSettingsTest extends RsaKeyAwareTest {
     }
 
     @Test
+    void writeBufferSizeDefaultsToSdkChunkSize() throws IOException {
+        final var settings = createSettings("default")
+                .setSecureSettings(
+                        createSecureSettings(
+                                "default",
+                                getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json"),
+                                Files.newInputStream(publicKeyPem),
+                                Files.newInputStream(privateKeyPem)
+                        )
+                ).build();
+
+        assertEquals(mib(16), GcsClientSettings.create(settings).get("default").writeBufferSize());
+    }
+
+    @Test
+    void writeBufferSizeCanBeSet() throws IOException {
+        final var settings = createSettings("default")
+                .put(GcsClientSettings.WRITE_BUFFER_SIZE.getConcreteSettingForNamespace("default").getKey(), "8mb")
+                .setSecureSettings(
+                        createSecureSettings(
+                                "default",
+                                getClass().getClassLoader().getResourceAsStream("test_gcs_creds.json"),
+                                Files.newInputStream(publicKeyPem),
+                                Files.newInputStream(privateKeyPem)
+                        )
+                ).build();
+
+        assertEquals(mib(8), GcsClientSettings.create(settings).get("default").writeBufferSize());
+    }
+
+    private static int mib(final double mib) {
+        return (int) (mib * 1024 * 1024);
+    }
+
+    @Test
     void throwsIllegalArgumentExceptionForEmptyCredentials() {
         final var e =
                 assertThrows(

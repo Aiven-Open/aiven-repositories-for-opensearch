@@ -47,9 +47,17 @@ final class GcsClientProvider extends ClientProvider<Storage, GcsClientSettings>
 
     static final String HTTP_USER_AGENT = "Aiven GCS Repository";
 
+    private int writeBufferSize = GcsClientSettings.DEFAULT_WRITE_BUFFER_SIZE;
+
+    /** Write buffer size of the client settings the current client was built with. */
+    int writeBufferSize() {
+        return writeBufferSize;
+    }
+
     @Override
     protected Storage buildClient(final GcsClientSettings clientSettings,
                                   final Settings repositorySettings) {
+        writeBufferSize = clientSettings.writeBufferSize();
         final StorageOptions.Builder storageOptionsBuilder = StorageOptions.newBuilder();
         if (!Strings.isNullOrEmpty(clientSettings.projectId())) {
             storageOptionsBuilder.setProjectId(clientSettings.projectId());

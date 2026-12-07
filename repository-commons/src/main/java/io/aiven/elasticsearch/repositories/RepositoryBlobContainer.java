@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.opensearch.cluster.metadata.CryptoMetadata;
 import org.opensearch.common.blobstore.BlobContainer;
 import org.opensearch.common.blobstore.BlobMetadata;
 import org.opensearch.common.blobstore.BlobPath;
@@ -50,7 +51,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
     @Override
     public boolean blobExists(final String blobName) throws IOException {
         try {
-            logger.debug("Check existing blob: {}", blobPath(blobName));
+            if (logger.isDebugEnabled()) {
+                logger.debug("Check existing blob: {}", blobPath(blobName));
+            }
             return storageIO.exists(blobPath(blobName));
         } catch (final Exception e) {
             throw new BlobStoreException("Failed to check if blob [" + blobName + "] exists", e);
@@ -59,7 +62,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
 
     @Override
     public InputStream readBlob(final String blobName) throws IOException {
-        logger.debug("Read blob: {}", blobPath(blobName));
+        if (logger.isDebugEnabled()) {
+            logger.debug("Read blob: {}", blobPath(blobName));
+        }
         return storageIO.read(blobPath(blobName));
     }
 
@@ -73,10 +78,28 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
     }
 
     @Override
+    public void writeBlobWithMetadata(final String blobName,
+                                      final InputStream inputStream,
+                                      final long blobSize,
+                                      final boolean failIfAlreadyExists,
+                                      final Map<String, String> metadata,
+                                      final CryptoMetadata cryptoMetadata) throws IOException {
+        if (cryptoMetadata != null) {
+            throw new IllegalArgumentException("Index crypto settings are not supported by this repository type, got key provider ["
+                + cryptoMetadata.keyProviderName() + "] for blob [" + blobName + "]. "
+                + "Use upstream repository-gcs to write encrypted blobs.");
+        }
+        writeBlobWithMetadata(blobName, inputStream, blobSize, failIfAlreadyExists, metadata);
+    }
+
+    @Override
     public InputStream readBlob(final String blobName,
                                 final long position,
                                 final long length) throws IOException {
-        throw new UnsupportedOperationException("Couldn't decrypt by position");
+        if (logger.isDebugEnabled()) {
+            logger.debug("Read blob: {}, position: {}, length: {}", blobPath(blobName), position, length);
+        }
+        return storageIO.read(blobPath(blobName), position, length);
     }
 
     @Override
@@ -92,7 +115,9 @@ public class RepositoryBlobContainer extends AbstractBlobContainer {
                           final InputStream inputStream,
                           final long blobSize,
                           final boolean failIfAlreadyExists) throws IOException {
-        logger.debug("Write blob: {}", blobPath(blobName));
+        if (logger.isDebugEnabled()) {
+            logger.debug("Write blob: {}", blobPath(blobName));
+        }
         storageIO.write(blobPath(blobName), inputStream, blobSize, failIfAlreadyExists);
     }
 

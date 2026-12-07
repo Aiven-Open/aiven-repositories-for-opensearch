@@ -21,6 +21,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class GcsRepositoryPluginTest extends RsaKeyAwareTest {
@@ -177,6 +180,35 @@ public class GcsRepositoryPluginTest extends RsaKeyAwareTest {
 
         final var rebuiltIo = service.createStorageIO("/", "repo1", repositorySettings, true);
         assertNotSame(((TestStorageIO) initialIo).storage, ((TestStorageIO) rebuiltIo).storage);
+    }
+
+    @Test
+    public void testEncryptionFormatV2IsSupported() {
+        assertTrue(new GcsSettingsProvider().supportsEncryptionFormatV2());
+    }
+
+    @Test
+    void rejectsMismatchedRsaKeysBeforePublishingClientSettings() throws Exception {
+        final var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        final var otherPublicKey = tempDir.resolve("other-public.pem");
+        writePemFile(otherPublicKey, new X509EncodedKeySpec(generator.generateKeyPair().getPublic().getEncoded()));
+        final var service = new GcsSettingsProvider();
+        service.reload(settingsWithPublicKey(publicKeyPem));
+        final var before = service.getClientsSettings().get("default");
+        final var generation = service.generation();
+
+        assertThrows(IllegalArgumentException.class, () -> service.reload(settingsWithPublicKey(otherPublicKey)));
+        assertSame(before, service.getClientsSettings().get("default"));
+        assertEquals(generation, service.generation());
+    }
+
+    private Settings settingsWithPublicKey(final Path publicKey) throws IOException {
+        try (final var credentials = getClass().getResourceAsStream("/" + CREDENTIALS_JSON);
+             final var publicPem = Files.newInputStream(publicKey);
+             final var privatePem = Files.newInputStream(privateKeyPem)) {
+            return createSettings("default").setSecureSettings(createSecureSettings("default", credentials, publicPem, privatePem)).build();
+        }
     }
 
     @Test

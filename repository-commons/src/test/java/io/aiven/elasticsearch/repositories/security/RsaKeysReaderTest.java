@@ -17,11 +17,15 @@
 package io.aiven.elasticsearch.repositories.security;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 
 import io.aiven.elasticsearch.repositories.RsaKeyAwareTest;
@@ -31,8 +35,35 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RsaKeysReaderTest extends RsaKeyAwareTest {
+
+    @Test
+    void refusesDifferentPublicExponentEvenWithMatchingModulus(@TempDir final Path tmpDir) throws Exception {
+        final var modulus = ((RSAPublicKey) rsaKeyPair.getPublic()).getModulus();
+        final var publicKey = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(modulus, BigInteger.valueOf(17)));
+        final var mismatched = tmpDir.resolve("public.pem");
+        writePemFile(mismatched, new X509EncodedKeySpec(publicKey.getEncoded()));
+
+        assertThrows(IllegalArgumentException.class, () -> EncryptionKeyProvider.of(Files.readAllBytes(mismatched),
+            Files.readAllBytes(privateKeyPem)));
+    }
+
+    @Test
+    void refusesUndersizedModulus(@TempDir final Path tmpDir) throws Exception {
+        final var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        final var weak = generator.generateKeyPair();
+        final var publicPem = tmpDir.resolve("public.pem");
+        final var privatePem = tmpDir.resolve("private.pem");
+        writePemFile(publicPem, new X509EncodedKeySpec(weak.getPublic().getEncoded()));
+        writePemFile(privatePem, new PKCS8EncodedKeySpec(weak.getPrivate().getEncoded()));
+
+        final var e = assertThrows(IllegalArgumentException.class, () -> EncryptionKeyProvider.of(
+            Files.readAllBytes(publicPem), Files.readAllBytes(privatePem)));
+        assertTrue(e.getMessage().contains("2048"), e.getMessage());
+    }
 
     @Test
     public void failsForUnknownPaths() {
