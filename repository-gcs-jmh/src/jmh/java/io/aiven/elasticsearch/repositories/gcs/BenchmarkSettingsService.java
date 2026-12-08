@@ -60,7 +60,7 @@ final class BenchmarkSettingsService extends GcsSettingsProvider {
         this.repositoryKey = repositoryKey;
     }
 
-    BlobContainer blobContainer(final String basePath, final boolean encryptionFormatV2) {
+    BlobContainer blobContainer(final String basePath, final int encryptionFormat) {
         final var clusterService = mock(ClusterService.class);
         when(clusterService.getClusterApplierService()).thenReturn(mock(ClusterApplierService.class));
         when(clusterService.getSettings()).thenReturn(Settings.EMPTY);
@@ -71,7 +71,7 @@ final class BenchmarkSettingsService extends GcsSettingsProvider {
             GcsRepositoryPlugin.REPOSITORY_TYPE,
             Settings.builder()
                 .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), basePath)
-                .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_V2.getKey(), encryptionFormatV2)
+                .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_VERSION.getKey(), encryptionFormat)
                 .put(CommonSettings.RepositorySettings.KEY_PROVIDER_NAME.getKey(), "aiven_backup")
                 .build());
         final var repository = new BlobStoreRepository<>(

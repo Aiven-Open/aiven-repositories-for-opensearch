@@ -120,8 +120,8 @@ public abstract class RepositoryState {
         return false;
     }
 
-    BlobContainer blobContainer(final boolean encryptionFormatV2) {
-        return settingsService().blobContainer(basePath, encryptionFormatV2);
+    BlobContainer blobContainer(final int encryptionFormat) {
+        return settingsService().blobContainer(basePath, encryptionFormat);
     }
 
     void writeRepositoryMetadata() throws IOException {

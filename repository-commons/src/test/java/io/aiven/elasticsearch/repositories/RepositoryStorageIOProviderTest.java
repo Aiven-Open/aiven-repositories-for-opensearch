@@ -137,7 +137,11 @@ class RepositoryStorageIOProviderTest extends RsaKeyAwareTest {
         final var metadata = new RepositoryMetadata(
             "repo",
             "aiven-test",
-            Settings.builder().put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_V2.getKey(), true).build());
+            Settings.builder()
+                .put(
+                    CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_VERSION.getKey(),
+                    CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_V2)
+                .build());
 
         assertThrows(RepositoryException.class, () -> newBlobStoreRepository(metadata));
     }

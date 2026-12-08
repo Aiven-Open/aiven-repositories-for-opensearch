@@ -122,10 +122,17 @@ public interface CommonSettings {
                         Setting.Property.NodeScope,
                         Setting.Property.Dynamic);
 
-        Setting<Boolean> ENCRYPTION_FORMAT_V2 =
-                Setting.boolSetting(
-                        "encryption_format_v2",
-                        false,
+        int ENCRYPTION_FORMAT_V1 = 1;
+
+        int ENCRYPTION_FORMAT_V2 = 2;
+
+        /** The format new blobs are written in. Repository types that support format 2 read blobs of both formats. */
+        Setting<Integer> ENCRYPTION_FORMAT_VERSION =
+                Setting.intSetting(
+                        "encryption_format_version",
+                        ENCRYPTION_FORMAT_V1,
+                        ENCRYPTION_FORMAT_V1,
+                        ENCRYPTION_FORMAT_V2,
                         Setting.Property.NodeScope,
                         Setting.Property.Dynamic);
 
