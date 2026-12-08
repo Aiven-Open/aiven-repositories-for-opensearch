@@ -58,10 +58,10 @@ public class BlobStoreRepository<C, S extends CommonSettings.ClientSettings>
         if (metadata.cryptoMetadata() != null) {
             throw new RepositoryException(metadata.name(), "crypto_settings are not supported by this repository type");
         }
-        this.encryptionFormatV2 = ENCRYPTION_FORMAT_V2.get(metadata.settings());
+        this.encryptionFormatV2 = ENCRYPTION_FORMAT_VERSION.get(metadata.settings()) == ENCRYPTION_FORMAT_V2;
         if (encryptionFormatV2 && !repositorySettingsProvider.supportsEncryptionFormatV2()) {
-            throw new RepositoryException(
-                metadata.name(), ENCRYPTION_FORMAT_V2.getKey() + " is not supported by this repository type");
+            throw new RepositoryException(metadata.name(),
+                ENCRYPTION_FORMAT_VERSION.getKey() + " " + ENCRYPTION_FORMAT_V2 + " is not supported by this repository type");
         }
         if (repositorySettingsProvider.supportsEncryptionFormatV2()
                 && !isSystemRepository()

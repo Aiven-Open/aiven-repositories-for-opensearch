@@ -50,14 +50,14 @@ public abstract class AbstractReadBenchmark extends RepositoryState {
         } else if (!"absent".equals(repositoryMetadata)) {
             throw new IllegalArgumentException("Unknown repositoryMetadata " + repositoryMetadata);
         }
-        final var reader = blobContainer(true);
+        final var reader = blobContainer(2);
         writeBlob(reader);
         return reader;
     }
 
     BlobContainer formatV1Reader() throws IOException {
-        writeBlob(blobContainer(false));
-        return blobContainer(true);
+        writeBlob(blobContainer(1));
+        return blobContainer(2);
     }
 
     void checkRead(final BlobContainer reader) throws IOException {

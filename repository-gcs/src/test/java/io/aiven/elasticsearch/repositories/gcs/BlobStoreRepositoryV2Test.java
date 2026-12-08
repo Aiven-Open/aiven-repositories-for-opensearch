@@ -85,9 +85,9 @@ class BlobStoreRepositoryV2Test {
     }
 
     @Test
-    void flagOffReadsAndWritesVersion1() throws IOException {
+    void format1ReadsAndWritesVersion1() throws IOException {
         writeVersion1Blob();
-        final var container = blobContainer(false);
+        final var container = blobContainer(1);
 
         assertReads(container, "before", BEFORE);
         container.writeBlob("after", new ByteArrayInputStream(AFTER), AFTER.length, true);
@@ -99,9 +99,9 @@ class BlobStoreRepositoryV2Test {
     }
 
     @Test
-    void flagOnReadsVersion1AndWritesFormatV2() throws IOException {
+    void format2ReadsVersion1AndWritesFormatV2() throws IOException {
         writeVersion1Blob();
-        final var container = blobContainer(true);
+        final var container = blobContainer(2);
 
         assertReads(container, "before", BEFORE);
         container.writeBlob("after", new ByteArrayInputStream(AFTER), AFTER.length, true);
@@ -119,8 +119,8 @@ class BlobStoreRepositoryV2Test {
     }
 
     @Test
-    void flagOnWritesFormatV2WithoutRepositoryMetadataOnEmptyPath() throws IOException {
-        final var container = blobContainer(true);
+    void format2WritesFormatV2WithoutRepositoryMetadataOnEmptyPath() throws IOException {
+        final var container = blobContainer(2);
 
         container.writeBlob("after", new ByteArrayInputStream(AFTER), AFTER.length, true);
 
@@ -131,55 +131,55 @@ class BlobStoreRepositoryV2Test {
     }
 
     @Test
-    void flagOffReadsFormatV2() throws IOException {
+    void format1ReadsFormatV2() throws IOException {
         writeVersion1Blob();
-        blobContainer(true).writeBlob("after", new ByteArrayInputStream(AFTER), AFTER.length, true);
+        blobContainer(2).writeBlob("after", new ByteArrayInputStream(AFTER), AFTER.length, true);
 
-        final var container = blobContainer(false);
+        final var container = blobContainer(1);
 
         assertReads(container, "before", BEFORE);
         assertReads(container, "after", AFTER);
     }
 
     @Test
-    void flagChangesOnlyTheWriteFormatWhenTurnedOnOffAndOnAgain() throws IOException {
-        final var firstOn = shardContainer(repository(true, false));
+    void formatChangesOnlyTheWriteFormatWhenSwitchedTo1AndBackTo2() throws IOException {
+        final var firstOn = shardContainer(repository(2, false));
         firstOn.writeBlob("first-on", new ByteArrayInputStream(AFTER), AFTER.length, true);
         assertFalse(bucket.containsKey(BASE_PATH + REPOSITORY_METADATA_FILE_NAME));
 
-        final var off = shardContainer(repository(false, false));
+        final var off = shardContainer(repository(1, false));
         assertReads(off, "first-on", AFTER);
         off.writeBlob("off", new ByteArrayInputStream(BEFORE), BEFORE.length, true);
         try (final var in = REPOSITORY_KEY_CRYPTO.decryptAndDecompress(new ByteArrayInputStream(bucket.get(SHARD_PATH + "off")))) {
             assertArrayEquals(BEFORE, in.readAllBytes());
         }
 
-        final var secondOn = shardContainer(repository(true, false));
+        final var secondOn = shardContainer(repository(2, false));
         assertReads(secondOn, "first-on", AFTER);
         assertReads(secondOn, "off", BEFORE);
         secondOn.writeBlob("second-on", new ByteArrayInputStream(AFTER), AFTER.length, true);
         assertArrayEquals(new byte[] {0x02, 0x04, 0x78}, Arrays.copyOf(bucket.get(SHARD_PATH + "second-on"), 3));
 
-        final var offAgain = shardContainer(repository(false, false));
+        final var offAgain = shardContainer(repository(1, false));
         assertReads(offAgain, "first-on", AFTER);
         assertReads(offAgain, "off", BEFORE);
         assertReads(offAgain, "second-on", AFTER);
     }
 
     @Test
-    void readonlyRepositoryWithFlagOffReadsFormatV2WithoutCreatingRepositoryMetadata() throws IOException {
-        shardContainer(repository(true, false)).writeBlob("on", new ByteArrayInputStream(AFTER), AFTER.length, true);
+    void readonlyFormat1RepositoryReadsFormatV2WithoutCreatingRepositoryMetadata() throws IOException {
+        shardContainer(repository(2, false)).writeBlob("on", new ByteArrayInputStream(AFTER), AFTER.length, true);
 
-        assertReads(shardContainer(repository(false, true)), "on", AFTER);
+        assertReads(shardContainer(repository(1, true)), "on", AFTER);
         assertFalse(bucket.containsKey(BASE_PATH + REPOSITORY_METADATA_FILE_NAME));
     }
 
     @Test
-    void repositoryRequiresKeyProviderNameWhateverTheFlag() {
-        for (final var encryptionFormatV2 : List.of(true, false)) {
+    void repositoryRequiresKeyProviderNameWhateverTheFormat() {
+        for (final var encryptionFormat : List.of(1, 2)) {
             final var base = Settings.builder()
                 .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), "base")
-                .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_V2.getKey(), encryptionFormatV2);
+                .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_VERSION.getKey(), encryptionFormat);
             for (final var settings : List.of(
                 base.build(),
                 Settings.builder().put(base.build()).put(CommonSettings.RepositorySettings.KEY_PROVIDER_NAME.getKey(), "").build())) {
@@ -195,6 +195,17 @@ class BlobStoreRepositoryV2Test {
             .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), "base")
             .put(org.opensearch.repositories.blobstore.BlobStoreRepository.SYSTEM_REPOSITORY_SETTING.getKey(), true)
             .build()).isSystemRepository());
+    }
+
+    @Test
+    void repositoryRefusesUnknownFormat() {
+        for (final var encryptionFormat : List.of("0", "3", "true")) {
+            assertThrows(IllegalArgumentException.class, () -> newRepository(Settings.builder()
+                .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), "base")
+                .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_VERSION.getKey(), encryptionFormat)
+                .put(CommonSettings.RepositorySettings.KEY_PROVIDER_NAME.getKey(), CryptoSettingsBlobIdentityTest.KEY_PROVIDER_NAME)
+                .build()), encryptionFormat);
+        }
     }
 
     private void writeVersion1Blob() throws IOException {
@@ -214,8 +225,8 @@ class BlobStoreRepositoryV2Test {
         }
     }
 
-    private BlobContainer blobContainer(final boolean encryptionFormatV2) {
-        final var repository = repository(encryptionFormatV2, false);
+    private BlobContainer blobContainer(final int encryptionFormat) {
+        final var repository = repository(encryptionFormat, false);
         return repository.blobStore().blobContainer(repository.basePath());
     }
 
@@ -223,10 +234,10 @@ class BlobStoreRepositoryV2Test {
         return repository.blobStore().blobContainer(repository.basePath().add("indices").add("index").add("0"));
     }
 
-    private BlobStoreRepository<?, ?> repository(final boolean encryptionFormatV2, final boolean readonly) {
+    private BlobStoreRepository<?, ?> repository(final int encryptionFormat, final boolean readonly) {
         final var repository = newRepository(Settings.builder()
             .put(CommonSettings.RepositorySettings.BASE_PATH.getKey(), "base")
-            .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_V2.getKey(), encryptionFormatV2)
+            .put(CommonSettings.RepositorySettings.ENCRYPTION_FORMAT_VERSION.getKey(), encryptionFormat)
             .put(CommonSettings.RepositorySettings.KEY_PROVIDER_NAME.getKey(), CryptoSettingsBlobIdentityTest.KEY_PROVIDER_NAME)
             .put(org.opensearch.repositories.blobstore.BlobStoreRepository.READONLY_SETTING.getKey(), readonly)
             .build());
