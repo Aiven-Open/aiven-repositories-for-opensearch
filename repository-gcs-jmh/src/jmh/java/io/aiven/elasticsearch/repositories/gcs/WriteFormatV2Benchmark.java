@@ -44,7 +44,7 @@ public class WriteFormatV2Benchmark extends RepositoryState {
 
     @Override
     BlobContainer setUpContainer() {
-        return blobContainer(true);
+        return blobContainer(2);
     }
 
     @Benchmark
